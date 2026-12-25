@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -20,7 +20,15 @@ import { rateLimitMany } from "@/lib/rate-limit";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const validateSchema = z.object({ code: z.string().trim().min(1).max(50) });
+const validateSchema = z.object({
+  code: z.string().trim().min(1).max(50),
+  buyNowProductId: z.uuid().optional(),
+  quantity: z.number().int().min(1).max(20).optional(),
+}).superRefine((input, context) => {
+  if ((input.buyNowProductId === undefined) !== (input.quantity === undefined)) {
+    context.addIssue({ code: "custom", message: "A product and quantity are both required for Buy now checkout." });
+  }
+});
 
 function requestIp(request: Request) {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
@@ -36,15 +44,29 @@ export async function POST(request: Request) {
 
     const code = normalizeCouponCode(input.code);
     const result = await db.transaction(async (tx) => {
-      const cart = await tx.select({
-        id: cartItems.id,
-        productId: products.id,
-        categoryId: products.categoryId,
-        unitPrice: products.price,
-        shippingPrice: products.shippingPrice,
-        quantity: cartItems.quantity,
-      }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
-        .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
+      let cart: {
+        id: string; productId: string; categoryId: string; unitPrice: number; shippingPrice: number; quantity: number;
+      }[];
+      if (input.buyNowProductId && input.quantity) {
+        cart = await tx.select({
+          id: products.id,
+          productId: products.id,
+          categoryId: products.categoryId,
+          unitPrice: products.price,
+          shippingPrice: products.shippingPrice,
+          quantity: sql<number>`${input.quantity}`,
+        }).from(products).where(and(eq(products.id, input.buyNowProductId), eq(products.isActive, true)));
+      } else {
+        cart = await tx.select({
+          id: cartItems.id,
+          productId: products.id,
+          categoryId: products.categoryId,
+          unitPrice: products.price,
+          shippingPrice: products.shippingPrice,
+          quantity: cartItems.quantity,
+        }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
+          .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
+      }
 
       const [coupon] = await tx.select().from(coupons).where(eq(coupons.code, code)).limit(1);
       const [assignment] = coupon

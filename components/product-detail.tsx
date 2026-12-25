@@ -52,12 +52,15 @@ export function ProductDetail({ slug }: { slug: string }) {
   }, [slug, toast]);
   async function addToCart(buyNow: boolean) {
     if (!detail) return;
+    if (buyNow) {
+      router.push(`/checkout?buyNowProductId=${encodeURIComponent(detail.products.id)}&quantity=${quantity}`);
+      return;
+    }
     const response = await fetch("/api/cart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId: detail.products.id, quantity }) });
     if (response.status === 401) { router.push(`/login?next=${encodeURIComponent(`/products/${slug}`)}`); return; }
     const result = await response.json();
     if (!response.ok) { toast(result.error, "error"); return; }
-    if (buyNow) router.push("/checkout");
-    else toast("Added to your bag.");
+    toast("Added to your bag.");
   }
   async function wishlist() {
     if (!detail || wishlistBusy) return;

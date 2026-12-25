@@ -5,17 +5,51 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { errorResponse } from "@/lib/api";
 import { addCartSchema } from "@/lib/validation";
+import { z } from "zod";
 
-export async function GET() {
+const buyNowSelectionSchema = z.object({
+  productId: z.uuid(),
+  quantity: z.coerce.number().int().min(1).max(20),
+});
+
+export async function GET(request: Request) {
   try {
     const user = await requireUser();
-    const items = await db.select({
-      id: cartItems.id, quantity: cartItems.quantity, productId: products.id, name: products.name,
-      slug: products.slug, price: products.price, shippingPrice: products.shippingPrice, stock: products.stock,
-      image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,
-    }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
-      .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
-    const distinctItems = Array.from(new Map(items.map((item) => [item.id, item])).values());
+    const params = new URL(request.url).searchParams;
+    const productId = params.get("buyNowProductId");
+    const quantity = params.get("quantity");
+    type CartItem = {
+      id: string; quantity: number; productId: string; name: string; slug: string; price: number;
+      shippingPrice: number; stock: number; image: string | null;
+    };
+    let distinctItems: CartItem[];
+    if (productId !== null) {
+      const selection = buyNowSelectionSchema.safeParse({ productId, quantity: quantity ?? "1" });
+      if (!selection.success) return NextResponse.json({ error: "This Buy now selection is invalid." }, { status: 400 });
+      const [product] = await db.select({
+        id: products.id, productId: products.id, name: products.name, slug: products.slug,
+        price: products.price, shippingPrice: products.shippingPrice, stock: products.stock,
+        reservedStock: products.reservedStock,
+        image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,
+      }).from(products).where(and(eq(products.id, selection.data.productId), eq(products.isActive, true))).limit(1);
+      if (!product) return NextResponse.json({ error: "This product is no longer available." }, { status: 404 });
+      if (product.stock - product.reservedStock < selection.data.quantity) {
+        return NextResponse.json({ error: `Only ${Math.max(0, product.stock - product.reservedStock)} item(s) are currently available.` }, { status: 409 });
+      }
+      distinctItems = [{
+        id: product.id, quantity: selection.data.quantity, productId: product.productId, name: product.name,
+        slug: product.slug, price: product.price, shippingPrice: product.shippingPrice, stock: product.stock, image: product.image,
+      }];
+    } else {
+      if (quantity !== null) return NextResponse.json({ error: "A product is required for this Buy now selection." }, { status: 400 });
+      const items = await db.select({
+        id: cartItems.id, quantity: cartItems.quantity, productId: products.id, name: products.name,
+        slug: products.slug, price: products.price, shippingPrice: products.shippingPrice, stock: products.stock,
+        image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,
+      }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
+        .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
+      distinctItems = Array.from(new Map(items.map((item) => [item.id, item])).values());
+    }
     const subtotal = distinctItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const configRows = await db.select().from(settings);
     const config = new Map(configRows.map((row) => [row.key, row.value]));

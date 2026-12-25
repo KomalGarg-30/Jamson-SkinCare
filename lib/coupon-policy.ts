@@ -154,7 +154,7 @@ export function validateCouponUse(input: {
   const eligible = cart.filter((line) => appliesToAll || scopes.some((scope) =>
     (scope.productId !== null && scope.productId === line.productId) ||
     (scope.categoryId !== null && scope.categoryId === line.categoryId)));
-  if (!eligible.length) return { error: "This coupon does not apply to the products in your bag." } as const;
+  if (!eligible.length) return { error: "This coupon does not apply to the items in this order." } as const;
   const eligibleSubtotal = eligible.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   if (eligibleSubtotal < coupon.minOrder) {
     return { error: `Add at least ₹${(coupon.minOrder / 100).toFixed(2)} in eligible products to use this coupon.` } as const;

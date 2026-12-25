@@ -55,6 +55,25 @@ export async function finalizeReservedStock(tx: PaymentTransaction, orderId: str
   }
 }
 
+export async function removePurchasedItemsFromCart(tx: PaymentTransaction, orderId: string, userId: string) {
+  const purchasedItems = await tx.select({ productId: orderItems.productId, quantity: orderItems.quantity })
+    .from(orderItems).where(eq(orderItems.orderId, orderId));
+  for (const item of purchasedItems) {
+    if (!item.productId) continue;
+    const [remaining] = await tx.update(cartItems).set({
+      quantity: sql`${cartItems.quantity} - ${item.quantity}`,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(cartItems.userId, userId),
+      eq(cartItems.productId, item.productId),
+      sql`${cartItems.quantity} > ${item.quantity}`,
+    )).returning({ id: cartItems.id });
+    if (!remaining) {
+      await tx.delete(cartItems).where(and(eq(cartItems.userId, userId), eq(cartItems.productId, item.productId)));
+    }
+  }
+}
+
 export async function releaseReservedStock(tx: PaymentTransaction, orderId: string) {
   const items = await tx.select({ productId: orderItems.productId, quantity: orderItems.quantity })
     .from(orderItems).where(eq(orderItems.orderId, orderId));
@@ -191,7 +210,7 @@ export async function markOrderPaid(input: {
       status: "paid",
       updatedAt: new Date(),
     }).where(and(eq(payments.id, record.payment.id), sql`${payments.status} <> 'paid'`));
-    await tx.delete(cartItems).where(eq(cartItems.userId, record.order.userId));
+    await removePurchasedItemsFromCart(tx, record.order.id, record.order.userId);
     return { state: "paid" as const, orderId: record.order.id, userId: record.order.userId };
   });
 }

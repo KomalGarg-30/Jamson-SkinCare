@@ -22,7 +22,7 @@ import { requireUser } from "@/lib/auth";
 import { errorResponse } from "@/lib/api";
 import { db } from "@/lib/db";
 import { getEnv, requireEnv } from "@/lib/env";
-import { finalizeReservedStock, paymentExpiryDate, paymentAmountInPaise } from "@/lib/payment-service";
+import { finalizeReservedStock, paymentExpiryDate, paymentAmountInPaise, removePurchasedItemsFromCart } from "@/lib/payment-service";
 import { rateLimitMany } from "@/lib/rate-limit";
 import { normalizeCouponCode, validateCouponUse, type CouponRule } from "@/lib/coupon-policy";
 
@@ -33,6 +33,12 @@ const checkoutSchema = z.object({
   addressId: z.uuid(),
   paymentMethod: z.enum(["razorpay", "cod"]),
   couponCode: z.string().trim().max(50).optional(),
+  buyNowProductId: z.uuid().optional(),
+  quantity: z.number().int().min(1).max(20).optional(),
+}).superRefine((input, context) => {
+  if ((input.buyNowProductId === undefined) !== (input.quantity === undefined)) {
+    context.addIssue({ code: "custom", message: "A product and quantity are both required for Buy now checkout." });
+  }
 });
 
 function requestIp(request: Request) {
@@ -80,16 +86,30 @@ export async function POST(request: Request) {
       const config = new Map(configRows.map((row) => [row.key, row.value]));
       const shippingThreshold = Number(config.get("free_shipping_threshold") ?? 200000);
       const taxPercent = Number(config.get("tax_percent") ?? 0);
-      const [userCart] = await tx.select({ total: count() }).from(cartItems).where(eq(cartItems.userId, user.id));
-      if (!userCart?.total) throw new Error("Your cart is empty.");
-      const cart = await tx.select({
-        cartItemId: cartItems.id,
-        productId: products.id, name: products.name, sku: products.sku, price: products.price,
-        categoryId: products.categoryId, shippingPrice: products.shippingPrice, quantity: cartItems.quantity, imageUrl: productImages.url,
-      }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
-        .leftJoin(productImages, and(eq(productImages.productId, products.id), eq(productImages.isMain, true)))
-        .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
-      if (!cart.length) throw new Error("Your cart is empty.");
+      let cart: {
+        cartItemId: string; productId: string; name: string; sku: string; price: number;
+        categoryId: string; shippingPrice: number; quantity: number; imageUrl: string | null;
+      }[];
+      if (input.buyNowProductId && input.quantity) {
+        const [product] = await tx.select({
+          cartItemId: products.id, productId: products.id, name: products.name, sku: products.sku, price: products.price,
+          categoryId: products.categoryId, shippingPrice: products.shippingPrice, imageUrl: productImages.url,
+        }).from(products)
+          .leftJoin(productImages, and(eq(productImages.productId, products.id), eq(productImages.isMain, true)))
+          .where(and(eq(products.id, input.buyNowProductId), eq(products.isActive, true))).limit(1);
+        cart = product ? [{ ...product, quantity: input.quantity }] : [];
+      } else {
+        const [userCart] = await tx.select({ total: count() }).from(cartItems).where(eq(cartItems.userId, user.id));
+        if (!userCart?.total) throw new Error("Your cart is empty.");
+        cart = await tx.select({
+          cartItemId: cartItems.id,
+          productId: products.id, name: products.name, sku: products.sku, price: products.price,
+          categoryId: products.categoryId, shippingPrice: products.shippingPrice, quantity: cartItems.quantity, imageUrl: productImages.url,
+        }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
+          .leftJoin(productImages, and(eq(productImages.productId, products.id), eq(productImages.isMain, true)))
+          .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
+      }
+      if (!cart.length) throw new Error(input.buyNowProductId ? "This product is no longer available." : "Your cart is empty.");
       const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
       const itemShipping = cart.reduce((sum, item) => sum + item.shippingPrice * item.quantity, 0);
       const shipping = subtotal >= shippingThreshold ? 0 : itemShipping;
@@ -247,7 +267,7 @@ export async function POST(request: Request) {
       if (input.paymentMethod === "cod") {
         await finalizeReservedStock(tx, orderId);
         await tx.update(orders).set({ reservedUntil: null, paymentStatus: "created", updatedAt: new Date() }).where(eq(orders.id, orderId));
-        await tx.delete(cartItems).where(eq(cartItems.userId, user.id));
+        await removePurchasedItemsFromCart(tx, orderId, user.id);
       }
       return { orderId, total, paymentId: payment.id };
     });

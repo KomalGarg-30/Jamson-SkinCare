@@ -28,6 +28,7 @@ type AddressValues = z.output<typeof checkoutAddressSchema>;
 export function CheckoutFlow() {
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  const [buyNow, setBuyNow] = useState<{ productId: string; quantity: number } | null>(null);
   const [selectedAddress, setSelectedAddress] = useState("");
   const [step, setStep] = useState(1);
   const [showAddress, setShowAddress] = useState(false);
@@ -44,9 +45,33 @@ export function CheckoutFlow() {
   const toast = useToast();
   const form = useForm<AddressInput, unknown, AddressValues>({ resolver: zodResolver(checkoutAddressSchema), defaultValues: { name: "", phone: "", line1: "", line2: "", city: "", state: "", pincode: "", country: "India", isDefault: false } });
   useEffect(() => {
-    Promise.all([fetch("/api/addresses"), fetch("/api/cart")]).then(async ([addressResponse, cartResponse]) => {
-      if (addressResponse.status === 401 || cartResponse.status === 401) { router.replace(`/login?next=${encodeURIComponent("/checkout")}`); return; }
+    const params = new URLSearchParams(window.location.search);
+    const productId = params.get("buyNowProductId");
+    const rawQuantity = params.get("quantity");
+    let selection: { productId: string; quantity: number } | null = null;
+    if (productId !== null) {
+      const quantity = rawQuantity === null ? 1 : Number(rawQuantity);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productId) ||
+          !Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+        setError("This Buy now link is invalid. Return to the product page and try again.");
+        setLoaded(true);
+        return;
+      }
+      selection = { productId, quantity };
+    }
+    setBuyNow(selection);
+    const cartUrl = selection
+      ? `/api/cart?buyNowProductId=${encodeURIComponent(selection.productId)}&quantity=${selection.quantity}`
+      : "/api/cart";
+    Promise.all([fetch("/api/addresses"), fetch(cartUrl)]).then(async ([addressResponse, cartResponse]) => {
+      if (addressResponse.status === 401 || cartResponse.status === 401) {
+        const next = `${window.location.pathname}${window.location.search}`;
+        router.replace(`/login?next=${encodeURIComponent(next)}`);
+        return;
+      }
       const [addressData, cartData] = await Promise.all([addressResponse.json(), cartResponse.json()]);
+      if (!addressResponse.ok) throw new Error(addressData.error || "We couldn't load your saved addresses.");
+      if (!cartResponse.ok) throw new Error(cartData.error || "We couldn't load your checkout items.");
       setAddresses(addressData.addresses || []);
       setSelectedAddress(addressData.addresses?.find((item: Address) => item.isDefault)?.id || addressData.addresses?.[0]?.id || "");
       setItems(cartData.items || []);
@@ -55,13 +80,17 @@ export function CheckoutFlow() {
       setBaseQuote(initialQuote);
       setLoaded(true);
       if (!addressData.addresses?.length) setShowAddress(true);
-    }).catch(() => { setError("We couldn't load your checkout details. Please refresh and try again."); setLoaded(true); });
+    }).catch((reason: unknown) => { setError(reason instanceof Error ? reason.message : "We couldn't load your checkout details. Please refresh and try again."); setLoaded(true); });
   }, [router]);
   const subtotal = useMemo(() => items.reduce((sum, item) => sum + item.price * item.quantity, 0), [items]);
   async function applyCoupon() {
     if (!couponCode.trim()) { setError("Enter a coupon code first."); return; }
     const response = await fetch("/api/coupons/validate", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: couponCode.trim() }),
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: couponCode.trim(),
+        ...(buyNow ? { buyNowProductId: buyNow.productId, quantity: buyNow.quantity } : {}),
+      }),
     });
     const result: Quote & { error?: string; code?: string } = await response.json();
     if (!response.ok) { setError(result.error || "That coupon could not be applied."); setAppliedCoupon(""); setQuote(baseQuote); return; }
@@ -92,7 +121,12 @@ export function CheckoutFlow() {
     setBusy(true); setError("");
     const response = await fetch("/api/checkout/create-order", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ addressId: selectedAddress, paymentMethod, couponCode: couponCode.trim() || undefined }),
+      body: JSON.stringify({
+        addressId: selectedAddress,
+        paymentMethod,
+        couponCode: couponCode.trim() || undefined,
+        ...(buyNow ? { buyNowProductId: buyNow.productId, quantity: buyNow.quantity } : {}),
+      }),
     });
     const result: { error?: string; orderId?: string; amount?: number; currency?: string; razorpayOrderId?: string | null; publicKeyId?: string | null } = await response.json();
     if (!response.ok || !result.orderId) { setBusy(false); setError(result.error || "We couldn't create your order."); return; }
@@ -148,6 +182,6 @@ export function CheckoutFlow() {
         <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 ${paymentMethod === "cod" ? "border-sage bg-sage/5" : "border-ink/10"}`}><input type="radio" checked={paymentMethod === "cod"} onChange={() => setPaymentMethod("cod")} /><span><strong>Cash on delivery</strong><small className="mt-1 block text-ink/60">Pay when your order arrives.</small></span></label>
       </div>{paymentMethod === "razorpay" && !scriptLoaded && <p className="mt-4 text-sm text-ink/60">Loading secure payment…</p>}<p className="mt-4 text-xs text-ink/55">Do not refresh or close this page while payment is being confirmed.</p><div className="mt-5 flex gap-3"><Button variant="secondary" onClick={() => setStep(2)}>Back</Button><Button disabled={busy || !selectedAddress || (paymentMethod === "razorpay" && !scriptLoaded)} onClick={placeOrder}>{busy ? "Preparing your order…" : `Place order · ${formatPrice(quote.total || subtotal)}`}</Button></div></>}
       {error && <p role="alert" className="mt-5 rounded-xl bg-rose-50 p-4 text-sm leading-6 text-rose-800">{error}</p>}
-    </div><aside className="rounded-2xl bg-white p-6"><h2 className="font-serif text-2xl">Order summary</h2><div className="mt-5 space-y-3 text-sm"><p className="flex justify-between"><span>Subtotal</span><span>{formatPrice(quote.subtotal || subtotal)}</span></p><p className="flex justify-between"><span>Shipping</span><span>{quote.shipping ? formatPrice(quote.shipping) : "Free"}</span></p><p className="flex justify-between"><span>Tax</span><span>{formatPrice(quote.tax)}</span></p>{quote.discount > 0 && <p className="flex justify-between text-sage-dark"><span>Coupon discount{appliedCoupon ? ` · ${appliedCoupon}` : ""}</span><span>-{formatPrice(quote.discount)}</span></p>}<p className="flex justify-between border-t pt-3 font-semibold"><span>Total</span><span>{formatPrice(quote.total)}</span></p></div><label className="mt-5 block text-sm">Coupon code<input className="field mt-2" value={couponCode} onChange={(event) => { setCouponCode(event.target.value); setAppliedCoupon(""); setQuote(baseQuote); setError(""); }} placeholder="Enter code" /></label>{appliedCoupon ? <Button variant="secondary" className="mt-3 w-full" onClick={removeCoupon}>Remove coupon</Button> : <Button variant="secondary" className="mt-3 w-full" onClick={applyCoupon}>Apply coupon</Button>}<p className="mt-4 text-xs leading-5 text-ink/55">Your final order amount is recalculated securely on the server.</p></aside></div>
+    </div><aside className="rounded-2xl bg-white p-6"><h2 className="font-serif text-2xl">Order summary</h2><div className="mt-4 divide-y divide-ink/10 border-y border-ink/10 text-sm">{items.map((item) => <div key={item.id} className="flex justify-between gap-3 py-3"><span className="min-w-0">{item.name} × {item.quantity}</span><span className="shrink-0">{formatPrice(item.price * item.quantity)}</span></div>)}</div><div className="mt-4 space-y-3 text-sm"><p className="flex justify-between"><span>Subtotal</span><span>{formatPrice(quote.subtotal || subtotal)}</span></p><p className="flex justify-between"><span>Shipping</span><span>{quote.shipping ? formatPrice(quote.shipping) : "Free"}</span></p><p className="flex justify-between"><span>Tax</span><span>{formatPrice(quote.tax)}</span></p>{quote.discount > 0 && <p className="flex justify-between text-sage-dark"><span>Coupon discount{appliedCoupon ? ` · ${appliedCoupon}` : ""}</span><span>-{formatPrice(quote.discount)}</span></p>}<p className="flex justify-between border-t pt-3 font-semibold"><span>Total</span><span>{formatPrice(quote.total)}</span></p></div><label className="mt-5 block text-sm">Coupon code<input className="field mt-2" value={couponCode} onChange={(event) => { setCouponCode(event.target.value); setAppliedCoupon(""); setQuote(baseQuote); setError(""); }} placeholder="Enter code" /></label>{appliedCoupon ? <Button variant="secondary" className="mt-3 w-full" onClick={removeCoupon}>Remove coupon</Button> : <Button variant="secondary" className="mt-3 w-full" onClick={applyCoupon}>Apply coupon</Button>}<p className="mt-4 text-xs leading-5 text-ink/55">Your final order amount is recalculated securely on the server.</p></aside></div>
   </div>;
 }
