@@ -30,7 +30,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       db.select().from(addresses).where(eq(addresses.userId, id)).orderBy(desc(addresses.isDefault)),
       db.select({
         productId: products.id, name: products.name, quantity: cartItems.quantity,
-        price: products.price, discountPrice: products.discountPrice,
+        price: products.price,
       }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id)).where(eq(cartItems.userId, id)),
       db.select({ productId: products.id, name: products.name, slug: products.slug, price: products.price })
         .from(wishlistItems).innerJoin(products, eq(wishlistItems.productId, products.id)).where(eq(wishlistItems.userId, id)),

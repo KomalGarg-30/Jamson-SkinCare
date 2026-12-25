@@ -12,12 +12,13 @@
     "start": "next start",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "tsx scripts/migrate-prod.ts",
     "db:migrate:prod": "tsx scripts/migrate-prod.ts",
     "db:push": "drizzle-kit push",
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:prod": "tsx scripts/seed-prod.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/coupon-policy.test.ts tests/coupon-concurrency.integration.test.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

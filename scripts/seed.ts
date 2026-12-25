@@ -33,17 +33,18 @@ async function seed() {
     savedCategories.set(saved.slug, saved.id);
   }
   for (let index = 0; index < catalog.length; index += 1) {
-    const [name, categorySlug, description, ingredients, howToUse, price, discountPrice, stock, featured] = catalog[index] as [string, string, string, string, string, number, number | null, number, boolean];
+    const [name, categorySlug, description, ingredients, howToUse, listPrice, salePrice, stock, featured] = catalog[index] as [string, string, string, string, string, number, number | null, number, boolean];
+    const price = salePrice ?? listPrice;
     const sku = `JAM-${String(index + 1).padStart(4, "0")}`;
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const categoryId = savedCategories.get(categorySlug);
     if (!categoryId) throw new Error(`Missing seeded category: ${categorySlug}`);
     const [product] = await db.insert(products).values({
       name, slug, categoryId, description, ingredients, howToUse, brand: "Decotrin",
-      price, discountPrice, stock, sku, featured, tags: [categorySlug.replace("-", " "), "daily care"],
+      price, stock, sku, featured, tags: [categorySlug.replace("-", " "), "daily care"],
     }).onConflictDoUpdate({
       target: products.sku,
-      set: { name, slug, categoryId, description, ingredients, howToUse, price, discountPrice, stock, featured, updatedAt: new Date() },
+      set: { name, slug, categoryId, description, ingredients, howToUse, price, stock, featured, updatedAt: new Date() },
     }).returning({ id: products.id, name: products.name });
     const savedImages = await db.select().from(productImages).where(eq(productImages.productId, product.id));
     if (!savedImages.length || savedImages.every((image) => !image.fileId && image.url === "/images/product-default.svg")) {

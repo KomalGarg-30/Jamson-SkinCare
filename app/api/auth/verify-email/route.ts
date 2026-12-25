@@ -7,6 +7,7 @@ import { errorResponse } from "@/lib/api";
 import { clearOtpFlow, OtpError, requireOtpFlow, verifyOtp } from "@/lib/otp";
 import { welcomeEmail } from "@/lib/email-templates";
 import { sendEmailAfterResponse } from "@/lib/email";
+import { linkPendingCouponAssignments } from "@/lib/coupon-assignments";
 import { z } from "zod";
 
 const schema = z.object({ email: z.email().transform((value) => value.trim().toLowerCase()), code: z.string().regex(/^\d{4,8}$/) });
@@ -28,6 +29,7 @@ export async function POST(request: Request) {
           id: users.id, email: users.email, name: users.name, role: users.role, sessionVersion: users.sessionVersion,
         });
       if (!verified) throw new OtpError("This account is unavailable. Please contact support.", 403);
+      await linkPendingCouponAssignments(tx, verified.id, verified.email);
       await tx.insert(auditLogs).values({ actorUserId: verified.id, targetUserId: verified.id, action: "signup" });
       return verified;
     });

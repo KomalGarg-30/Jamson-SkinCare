@@ -19,16 +19,12 @@ const productFieldsSchema = z.object({
   name: z.string().trim().min(2).max(200), slug: z.string().trim().min(2).max(220).optional(),
   description: z.string().min(10), ingredients: z.string().optional(), howToUse: z.string().optional(),
   categoryId: z.uuid(), brand: z.string().min(1).max(100), price: z.number().int().positive(),
-  discountPrice: z.number().int().positive().nullable().optional(), shippingPrice: z.number().int().min(0).default(0),
+  shippingPrice: z.number().int().min(0).default(0),
   sku: z.string().min(2).max(80),
   stock: z.number().int().min(0), featured: z.boolean().default(false), isActive: z.boolean().default(true),
   tags: z.array(z.string().max(40)).max(20).default([]), images: z.array(imageSchema).max(20).optional(),
 });
-const productSchema = productFieldsSchema.refine((data) => data.discountPrice == null || data.discountPrice < data.price, {
-  path: ["discountPrice"],
-  message: "Sale price must be less than the regular price.",
-});
-
+const productSchema = productFieldsSchema;
 async function validateImages(images: z.infer<typeof imageSchema>[], isActive: boolean, trustedFileIds = new Set<string>()) {
   const { MAX_IMAGES_PER_PRODUCT } = getEnv();
   if (images.length > MAX_IMAGES_PER_PRODUCT) {
@@ -98,7 +94,6 @@ export async function POST(request: Request) {
     const result = await db.transaction(async (tx) => {
       const [product] = await tx.insert(products).values({
         ...values, slug: data.slug ? slugify(data.slug) : slugify(data.name),
-        discountPrice: data.discountPrice ?? null,
       }).returning();
       if (images.length) await tx.insert(productImages).values(images.map((image, position) => ({
         productId: product.id, ...image, position, isMain: position === 0,
@@ -116,14 +111,9 @@ export async function PATCH(request: Request) {
     await requireAdmin();
     const body = z.object({ id: z.uuid() }).passthrough().parse(await request.json());
     const data = productFieldsSchema.partial().parse(body);
-    const [existing] = await db.select({ price: products.price, discountPrice: products.discountPrice, isActive: products.isActive })
+    const [existing] = await db.select({ price: products.price, isActive: products.isActive })
       .from(products).where(eq(products.id, body.id)).limit(1);
     if (!existing) return NextResponse.json({ error: "Product not found." }, { status: 404 });
-    const price = data.price ?? existing.price;
-    const discountPrice = data.discountPrice === undefined ? existing.discountPrice : data.discountPrice;
-    if (discountPrice !== null && discountPrice >= price) {
-      return NextResponse.json({ error: "Sale price must be less than the regular price." }, { status: 400 });
-    }
     const images = data.images;
     let existingImages: { fileId: string | null }[] = [];
     if (images) {

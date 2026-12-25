@@ -11,7 +11,7 @@ export async function GET() {
     const user = await requireUser();
     const items = await db.select({
       id: products.id, name: products.name, slug: products.slug,
-      price: products.price, discountPrice: products.discountPrice,
+      price: products.price,
       image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,
       secondImage: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC OFFSET 1 LIMIT 1)`,
     }).from(wishlistItems).innerJoin(products, eq(wishlistItems.productId, products.id))

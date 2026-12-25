@@ -21,7 +21,7 @@ export async function GET() {
       db.select().from(addresses).where(eq(addresses.userId, user.id)).orderBy(desc(addresses.isDefault)),
       db.select({
         productId: products.id, name: products.name, slug: products.slug, quantity: cartItems.quantity,
-        price: products.price, discountPrice: products.discountPrice, stock: products.stock,
+        price: products.price, stock: products.stock,
         image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,
       }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
         .where(eq(cartItems.userId, user.id)),

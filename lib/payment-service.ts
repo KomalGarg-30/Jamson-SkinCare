@@ -1,9 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import Razorpay from "razorpay";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import type { PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
-import { cartItems, coupons, orderItems, orders, payments, products } from "@/db/schema";
+import { cartItems, couponEvents, couponRedemptions, coupons, orderItems, orders, payments, products } from "@/db/schema";
 import * as schema from "@/db/schema";
 import { db } from "@/lib/db";
 import { getEnv, requireEnv } from "@/lib/env";
@@ -68,12 +68,68 @@ export async function releaseReservedStock(tx: PaymentTransaction, orderId: stri
   }
 }
 
-async function incrementCouponUsage(tx: PaymentTransaction, couponCode: string | null) {
-  if (!couponCode) return;
+export async function releaseCouponReservation(
+  tx: PaymentTransaction,
+  orderId: string,
+  reason: string,
+  actorUserId?: string,
+) {
+  const now = new Date();
+  const [order] = await tx.select({ paymentStatus: orders.paymentStatus })
+    .from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!order || ["paid", "collected", "refunded"].includes(order.paymentStatus)) return false;
+  const [redemption] = await tx.update(couponRedemptions).set({
+    status: "released",
+    releasedAt: now,
+    updatedAt: now,
+  }).where(and(
+    eq(couponRedemptions.orderId, orderId),
+    inArray(couponRedemptions.status, ["reserved", "redeemed"]),
+  )).returning({
+    couponId: couponRedemptions.couponId,
+    code: couponRedemptions.code,
+  });
+  if (!redemption) return false;
+
   await tx.update(coupons).set({
-    usedCount: sql`${coupons.usedCount} + 1`,
-    updatedAt: new Date(),
-  }).where(and(eq(coupons.code, couponCode), sql`${coupons.maxUses} IS NULL OR ${coupons.usedCount} < ${coupons.maxUses}`));
+    usedCount: sql`GREATEST(${coupons.usedCount} - 1, 0)`,
+    updatedAt: now,
+  }).where(eq(coupons.id, redemption.couponId));
+  await tx.insert(couponEvents).values({
+    couponId: redemption.couponId,
+    couponCode: redemption.code,
+    eventType: "cancelled",
+    actorType: actorUserId ? "admin" : "system",
+    actorUserId: actorUserId ?? null,
+    orderId,
+    reason,
+  });
+  return true;
+}
+
+export async function recordCouponRefund(
+  tx: PaymentTransaction,
+  orderId: string,
+  amount: number,
+  actorUserId?: string,
+  returnId?: string,
+) {
+  const [redemption] = await tx.select({
+    couponId: couponRedemptions.couponId,
+    code: couponRedemptions.code,
+  }).from(couponRedemptions).where(eq(couponRedemptions.orderId, orderId)).limit(1);
+  if (!redemption) return false;
+  await tx.insert(couponEvents).values({
+    couponId: redemption.couponId,
+    couponCode: redemption.code,
+    eventType: "refunded",
+    actorType: actorUserId ? "admin" : "system",
+    actorUserId: actorUserId ?? null,
+    orderId,
+    reason: "Coupon order refund processed.",
+    metadata: { amount, returnId: returnId ?? null },
+  });
+  return true;
 }
 
 export async function markOrderPaid(input: {
@@ -101,7 +157,27 @@ export async function markOrderPaid(input: {
       return { state: "not_payable" as const };
     }
     await finalizeReservedStock(tx, record.order.id);
-    await incrementCouponUsage(tx, record.order.couponCode);
+    const now = new Date();
+    const [redemption] = await tx.update(couponRedemptions).set({
+      status: "redeemed",
+      redeemedAt: now,
+      updatedAt: now,
+    }).where(and(
+      eq(couponRedemptions.orderId, record.order.id),
+      eq(couponRedemptions.status, "reserved"),
+    )).returning({
+      couponId: couponRedemptions.couponId,
+      code: couponRedemptions.code,
+    });
+    if (redemption) {
+      await tx.insert(couponEvents).values({
+        couponId: redemption.couponId,
+        couponCode: redemption.code,
+        eventType: "redeemed",
+        actorType: "system",
+        orderId: record.order.id,
+      });
+    }
     await tx.update(orders).set({
       paymentStatus: "paid",
       status: "confirmed",
@@ -165,6 +241,7 @@ export async function reconcilePendingOrder(orderId: string, userId: string) {
       .returning({ id: orders.id });
     if (!cancelled) return "already_processed" as const;
     await releaseReservedStock(tx, orderId);
+    await releaseCouponReservation(tx, orderId, "Unpaid order reservation expired.");
     await tx.update(payments).set({ status: "expired", updatedAt: new Date() }).where(eq(payments.id, record.payment.id));
     return "expired" as const;
   });

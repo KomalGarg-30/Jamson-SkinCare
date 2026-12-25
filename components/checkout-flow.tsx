@@ -12,7 +12,7 @@ import { useToast } from "@/components/toast-provider";
 import { formatPrice } from "@/lib/utils";
 
 type Address = z.infer<typeof addressSchema> & { id: string };
-type Item = { id: string; name: string; quantity: number; price: number; discountPrice: number | null };
+type Item = { id: string; name: string; quantity: number; price: number };
 type Quote = { subtotal: number; shipping: number; tax: number; discount: number; total: number };
 type RazorpayOptions = {
   key: string; amount: number; currency: string; name: string; description: string; order_id: string;
@@ -32,6 +32,7 @@ export function CheckoutFlow() {
   const [step, setStep] = useState(1);
   const [showAddress, setShowAddress] = useState(false);
   const [couponCode, setCouponCode] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
   const [quote, setQuote] = useState<Quote>({ subtotal: 0, shipping: 0, tax: 0, discount: 0, total: 0 });
   const [baseQuote, setBaseQuote] = useState<Quote>({ subtotal: 0, shipping: 0, tax: 0, discount: 0, total: 0 });
   const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "cod">("razorpay");
@@ -56,17 +57,25 @@ export function CheckoutFlow() {
       if (!addressData.addresses?.length) setShowAddress(true);
     }).catch(() => { setError("We couldn't load your checkout details. Please refresh and try again."); setLoaded(true); });
   }, [router]);
-  const subtotal = useMemo(() => items.reduce((sum, item) => sum + (item.discountPrice ?? item.price) * item.quantity, 0), [items]);
+  const subtotal = useMemo(() => items.reduce((sum, item) => sum + item.price * item.quantity, 0), [items]);
   async function applyCoupon() {
     if (!couponCode.trim()) { setError("Enter a coupon code first."); return; }
     const response = await fetch("/api/coupons/validate", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: couponCode.trim() }),
     });
-    const result = await response.json();
-    if (!response.ok) { setError(result.error || "That coupon could not be applied."); return; }
+    const result: Quote & { error?: string; code?: string } = await response.json();
+    if (!response.ok) { setError(result.error || "That coupon could not be applied."); setAppliedCoupon(""); setQuote(baseQuote); return; }
     setQuote(result);
+    setAppliedCoupon(result.code || couponCode.trim().toUpperCase());
     setError("");
     toast("Coupon applied.");
+  }
+  function removeCoupon() {
+    setCouponCode("");
+    setAppliedCoupon("");
+    setQuote(baseQuote);
+    setError("");
+    toast("Coupon removed.");
   }
   async function saveAddress(values: AddressValues) {
     const response = await fetch("/api/addresses", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(values) });
@@ -133,12 +142,12 @@ export function CheckoutFlow() {
         </form> : <div className="mt-5 grid gap-3">{addresses.map((address) => <label key={address.id} className={`flex cursor-pointer gap-3 rounded-xl border p-4 ${selectedAddress === address.id ? "border-sage bg-sage/5" : "border-ink/10"}`}><input type="radio" name="address" checked={selectedAddress === address.id} onChange={() => setSelectedAddress(address.id)} /><span className="text-sm leading-6"><strong>{address.name}</strong> · {address.phone}<br />{address.line1}{address.line2 ? `, ${address.line2}` : ""}, {address.city}, {address.state} {address.pincode}, {address.country}{address.isDefault && <span className="ml-2 text-sage-dark">Default</span>}</span></label>)}</div>}
         {!showAddress && <Button className="mt-6" disabled={!selectedAddress} onClick={() => setStep(2)}>Continue to review</Button>}
       </>}
-      {step === 2 && <><h2 className="font-serif text-2xl">Review your order</h2><div className="mt-5 divide-y divide-ink/10">{items.map((item) => <div key={item.id} className="flex justify-between gap-4 py-4 text-sm"><span>{item.name} × {item.quantity}</span><span>{formatPrice((item.discountPrice ?? item.price) * item.quantity)}</span></div>)}</div><div className="my-5 border-t border-ink/10" /><div className="space-y-3 text-sm"><p className="flex justify-between"><span>Subtotal</span><span>{formatPrice(quote.subtotal)}</span></p><p className="flex justify-between"><span>Shipping</span><span>{quote.shipping ? formatPrice(quote.shipping) : "Free"}</span></p><p className="flex justify-between"><span>Tax</span><span>{formatPrice(quote.tax)}</span></p>{quote.discount > 0 && <p className="flex justify-between text-sage-dark"><span>Coupon discount</span><span>-{formatPrice(quote.discount)}</span></p>}<p className="flex justify-between border-t pt-3 font-semibold"><span>Total</span><span>{formatPrice(quote.total)}</span></p></div><div className="mt-5 flex gap-3"><Button variant="secondary" onClick={() => setStep(1)}>Back</Button><Button onClick={() => setStep(3)}>Choose payment</Button></div></>}
+      {step === 2 && <><h2 className="font-serif text-2xl">Review your order</h2><div className="mt-5 divide-y divide-ink/10">{items.map((item) => <div key={item.id} className="flex justify-between gap-4 py-4 text-sm"><span>{item.name} × {item.quantity}</span><span>{formatPrice(item.price * item.quantity)}</span></div>)}</div><div className="my-5 border-t border-ink/10" /><div className="space-y-3 text-sm"><p className="flex justify-between"><span>Subtotal</span><span>{formatPrice(quote.subtotal)}</span></p><p className="flex justify-between"><span>Shipping</span><span>{quote.shipping ? formatPrice(quote.shipping) : "Free"}</span></p><p className="flex justify-between"><span>Tax</span><span>{formatPrice(quote.tax)}</span></p>{quote.discount > 0 && <p className="flex justify-between text-sage-dark"><span>Coupon discount{appliedCoupon ? ` · ${appliedCoupon}` : ""}</span><span>-{formatPrice(quote.discount)}</span></p>}<p className="flex justify-between border-t pt-3 font-semibold"><span>Total</span><span>{formatPrice(quote.total)}</span></p></div><div className="mt-5 flex gap-3"><Button variant="secondary" onClick={() => setStep(1)}>Back</Button><Button onClick={() => setStep(3)}>Choose payment</Button></div></>}
       {step === 3 && <><h2 className="font-serif text-2xl">Payment method</h2><div className="mt-5 grid gap-3">
         <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 ${paymentMethod === "razorpay" ? "border-sage bg-sage/5" : "border-ink/10"}`}><input type="radio" checked={paymentMethod === "razorpay"} onChange={() => setPaymentMethod("razorpay")} /><span><strong>Pay online</strong><small className="mt-1 block text-ink/60">Secure payment by card, UPI or net banking.</small></span></label>
         <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 ${paymentMethod === "cod" ? "border-sage bg-sage/5" : "border-ink/10"}`}><input type="radio" checked={paymentMethod === "cod"} onChange={() => setPaymentMethod("cod")} /><span><strong>Cash on delivery</strong><small className="mt-1 block text-ink/60">Pay when your order arrives.</small></span></label>
       </div>{paymentMethod === "razorpay" && !scriptLoaded && <p className="mt-4 text-sm text-ink/60">Loading secure payment…</p>}<p className="mt-4 text-xs text-ink/55">Do not refresh or close this page while payment is being confirmed.</p><div className="mt-5 flex gap-3"><Button variant="secondary" onClick={() => setStep(2)}>Back</Button><Button disabled={busy || !selectedAddress || (paymentMethod === "razorpay" && !scriptLoaded)} onClick={placeOrder}>{busy ? "Preparing your order…" : `Place order · ${formatPrice(quote.total || subtotal)}`}</Button></div></>}
       {error && <p role="alert" className="mt-5 rounded-xl bg-rose-50 p-4 text-sm leading-6 text-rose-800">{error}</p>}
-    </div><aside className="rounded-2xl bg-white p-6"><h2 className="font-serif text-2xl">Order summary</h2><div className="mt-5 space-y-3 text-sm"><p className="flex justify-between"><span>Subtotal</span><span>{formatPrice(quote.subtotal || subtotal)}</span></p><p className="flex justify-between"><span>Shipping</span><span>{quote.shipping ? formatPrice(quote.shipping) : "Free"}</span></p><p className="flex justify-between"><span>Tax</span><span>{formatPrice(quote.tax)}</span></p>{quote.discount > 0 && <p className="flex justify-between text-sage-dark"><span>Coupon discount</span><span>-{formatPrice(quote.discount)}</span></p>}<p className="flex justify-between border-t pt-3 font-semibold"><span>Total</span><span>{formatPrice(quote.total)}</span></p></div><label className="mt-5 block text-sm">Coupon code<input className="field mt-2" value={couponCode} onChange={(event) => { setCouponCode(event.target.value); setQuote(baseQuote); setError(""); }} placeholder="Enter code" /></label><Button variant="secondary" className="mt-3 w-full" onClick={applyCoupon}>Apply coupon</Button><p className="mt-4 text-xs leading-5 text-ink/55">Your final order amount is recalculated securely on the server.</p></aside></div>
+    </div><aside className="rounded-2xl bg-white p-6"><h2 className="font-serif text-2xl">Order summary</h2><div className="mt-5 space-y-3 text-sm"><p className="flex justify-between"><span>Subtotal</span><span>{formatPrice(quote.subtotal || subtotal)}</span></p><p className="flex justify-between"><span>Shipping</span><span>{quote.shipping ? formatPrice(quote.shipping) : "Free"}</span></p><p className="flex justify-between"><span>Tax</span><span>{formatPrice(quote.tax)}</span></p>{quote.discount > 0 && <p className="flex justify-between text-sage-dark"><span>Coupon discount{appliedCoupon ? ` · ${appliedCoupon}` : ""}</span><span>-{formatPrice(quote.discount)}</span></p>}<p className="flex justify-between border-t pt-3 font-semibold"><span>Total</span><span>{formatPrice(quote.total)}</span></p></div><label className="mt-5 block text-sm">Coupon code<input className="field mt-2" value={couponCode} onChange={(event) => { setCouponCode(event.target.value); setAppliedCoupon(""); setQuote(baseQuote); setError(""); }} placeholder="Enter code" /></label>{appliedCoupon ? <Button variant="secondary" className="mt-3 w-full" onClick={removeCoupon}>Remove coupon</Button> : <Button variant="secondary" className="mt-3 w-full" onClick={applyCoupon}>Apply coupon</Button>}<p className="mt-4 text-xs leading-5 text-ink/55">Your final order amount is recalculated securely on the server.</p></aside></div>
   </div>;
 }

@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { errorResponse } from "@/lib/api";
 import { db } from "@/lib/db";
 import { getImageKitConfig } from "@/lib/imagekit";
+import { allocateReturnedCouponDiscount } from "@/lib/coupon-policy";
 import { z } from "zod";
 
 const requestSchema = z.object({
@@ -73,26 +74,40 @@ export async function POST(request: Request) {
       const reservations = await tx.select({
         orderItemId: returnItems.orderItemId,
         quantity: sql<number>`coalesce(sum(${returnItems.quantity}), 0)::int`,
+        couponDiscount: sql<number>`coalesce(sum(${returnItems.couponDiscountAmount}), 0)::int`,
       }).from(returnItems).innerJoin(returns, eq(returnItems.returnId, returns.id))
         .where(and(inArray(returnItems.orderItemId, ids), ne(returns.status, "rejected")))
         .groupBy(returnItems.orderItemId);
-      const alreadyRequested = new Map(reservations.map((item) => [item.orderItemId, item.quantity]));
+      const alreadyRequested = new Map(reservations.map((item) => [item.orderItemId, item]));
       for (const selection of data.items) {
         const orderItem = requestedItems.find((item) => item.id === selection.orderItemId);
-        if (!orderItem || selection.quantity + (alreadyRequested.get(selection.orderItemId) ?? 0) > orderItem.quantity) {
+        if (!orderItem || selection.quantity + (alreadyRequested.get(selection.orderItemId)?.quantity ?? 0) > orderItem.quantity) {
           return { error: "The requested quantity exceeds the amount available to return.", status: 409 as const };
         }
       }
-      const amount = data.items.reduce((sum, selection) => {
+      const returnAllocations = data.items.map((selection) => {
         const orderItem = requestedItems.find((item) => item.id === selection.orderItemId)!;
-        return sum + orderItem.unitPrice * selection.quantity;
+        const previous = alreadyRequested.get(selection.orderItemId);
+        const couponDiscountAmount = allocateReturnedCouponDiscount({
+          lineQuantity: orderItem.quantity,
+          lineDiscount: orderItem.couponDiscount,
+          alreadyReturnedQuantity: previous?.quantity ?? 0,
+          alreadyAllocatedDiscount: previous?.couponDiscount ?? 0,
+          returnQuantity: selection.quantity,
+        });
+        return { ...selection, couponDiscountAmount };
+      });
+      const amount = returnAllocations.reduce((sum, selection) => {
+        const orderItem = requestedItems.find((item) => item.id === selection.orderItemId)!;
+        return sum + Math.max(0, orderItem.unitPrice * selection.quantity - selection.couponDiscountAmount);
       }, 0);
       const [record] = await tx.insert(returns).values({
         userId: user.id, orderId: order.id, reason: data.reason, comment: data.comment || null,
         photos: data.photos, refundAmount: amount,
       }).returning();
-      await tx.insert(returnItems).values(data.items.map((item) => ({
+      await tx.insert(returnItems).values(returnAllocations.map((item) => ({
         returnId: record.id, orderItemId: item.orderItemId, quantity: item.quantity,
+        couponDiscountAmount: item.couponDiscountAmount,
       })));
       return { record };
     });

@@ -11,12 +11,12 @@ export async function GET() {
     const user = await requireUser();
     const items = await db.select({
       id: cartItems.id, quantity: cartItems.quantity, productId: products.id, name: products.name,
-      slug: products.slug, price: products.price, discountPrice: products.discountPrice, shippingPrice: products.shippingPrice, stock: products.stock,
+      slug: products.slug, price: products.price, shippingPrice: products.shippingPrice, stock: products.stock,
       image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,
     }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
       .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
     const distinctItems = Array.from(new Map(items.map((item) => [item.id, item])).values());
-    const subtotal = distinctItems.reduce((sum, item) => sum + (item.discountPrice ?? item.price) * item.quantity, 0);
+    const subtotal = distinctItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const configRows = await db.select().from(settings);
     const config = new Map(configRows.map((row) => [row.key, row.value]));
     const itemShipping = distinctItems.reduce((sum, item) => sum + item.shippingPrice * item.quantity, 0);

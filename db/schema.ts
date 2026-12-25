@@ -24,6 +24,9 @@ export const emailOtpPurpose = pgEnum("email_otp_purpose", ["signup", "password_
 export const orderStatus = pgEnum("order_status", ["pending", "pending_payment", "confirmed", "shipped", "delivered", "cancelled", "payment_review"]);
 export const paymentStatus = pgEnum("payment_status", ["created", "pending", "authorized", "captured", "paid", "collected", "failed", "expired", "refunded"]);
 export const returnStatus = pgEnum("return_status", ["requested", "approved", "rejected", "picked_up", "received", "refunded"]);
+export const couponKind = pgEnum("coupon_kind", ["influencer", "personal"]);
+export const couponDiscountType = pgEnum("coupon_discount_type", ["percentage", "fixed"]);
+export const couponRedemptionStatus = pgEnum("coupon_redemption_status", ["reserved", "redeemed", "released"]);
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -79,7 +82,6 @@ export const products = pgTable("products", {
   howToUse: text("how_to_use"),
   brand: varchar("brand", { length: 100 }).notNull(),
   price: integer("price").notNull(),
-  discountPrice: integer("discount_price"),
   shippingPrice: integer("shipping_price").default(0).notNull(),
   sku: varchar("sku", { length: 80 }).notNull().unique(),
   stock: integer("stock").default(0).notNull(),
@@ -94,11 +96,65 @@ export const products = pgTable("products", {
   index("products_category_idx").on(table.categoryId),
   index("products_active_idx").on(table.isActive),
   check("products_price_positive", sql`${table.price} > 0`),
-  check("products_discount_price_valid", sql`${table.discountPrice} IS NULL OR (${table.discountPrice} > 0 AND ${table.discountPrice} < ${table.price})`),
   check("products_shipping_price_nonnegative", sql`${table.shippingPrice} >= 0`),
   check("products_stock_nonnegative", sql`${table.stock} >= 0`),
   check("products_reserved_stock_nonnegative", sql`${table.reservedStock} >= 0`),
   check("products_rating_range", sql`${table.rating} BETWEEN 0 AND 500`),
+]);
+
+export const coupons = pgTable("coupons", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: varchar("code", { length: 50 }).notNull(),
+  kind: couponKind("kind").default("influencer").notNull(),
+  type: couponDiscountType("type").notNull(),
+  value: integer("value").notNull(),
+  maxDiscount: integer("max_discount"),
+  startsAt: timestamp("starts_at", { withTimezone: true }).defaultNow().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  minOrder: integer("min_order").default(0).notNull(),
+  appliesToAll: boolean("applies_to_all").default(true).notNull(),
+  maxUses: integer("max_uses"),
+  usedCount: integer("used_count").default(0).notNull(),
+  maxUsesPerCustomer: integer("max_uses_per_customer"),
+  isActive: boolean("is_active").default(true).notNull(),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  expiredAtLoggedAt: timestamp("expired_at_logged_at", { withTimezone: true }),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("coupons_code_lower_unique_idx").on(sql`lower(${table.code})`),
+  check("coupons_value_positive", sql`${table.value} > 0`),
+  check("coupons_percentage_range", sql`${table.type} <> 'percentage' OR ${table.value} BETWEEN 1 AND 100`),
+  check("coupons_max_discount_positive", sql`${table.maxDiscount} IS NULL OR ${table.maxDiscount} > 0`),
+  check("coupons_min_order_nonnegative", sql`${table.minOrder} >= 0`),
+  check("coupons_max_uses_positive", sql`${table.maxUses} IS NULL OR ${table.maxUses} > 0`),
+  check("coupons_used_count_nonnegative", sql`${table.usedCount} >= 0`),
+  check("coupons_customer_limit_positive", sql`${table.maxUsesPerCustomer} IS NULL OR ${table.maxUsesPerCustomer} > 0`),
+  check("coupons_validity_order", sql`${table.expiresAt} > ${table.startsAt}`),
+]);
+
+export const couponAssignments = pgTable("coupon_assignments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "restrict" }),
+  email: varchar("email", { length: 255 }).notNull(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  assignedBy: uuid("assigned_by").references(() => users.id, { onDelete: "set null" }),
+  assignedAt: timestamp("assigned_at", { withTimezone: true }).defaultNow().notNull(),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+}, (table) => [
+  uniqueIndex("coupon_assignments_current_coupon_idx").on(table.couponId).where(sql`${table.removedAt} IS NULL`),
+  index("coupon_assignments_user_idx").on(table.userId, table.removedAt),
+  index("coupon_assignments_email_idx").on(table.email, table.removedAt),
+]);
+
+export const couponScopes = pgTable("coupon_scopes", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "restrict" }),
+  categoryId: uuid("category_id").references(() => categories.id, { onDelete: "cascade" }),
+  productId: uuid("product_id").references(() => products.id, { onDelete: "cascade" }),
+}, (table) => [
+  uniqueIndex("coupon_scopes_category_unique_idx").on(table.couponId, table.categoryId).where(sql`${table.categoryId} IS NOT NULL`),
+  uniqueIndex("coupon_scopes_product_unique_idx").on(table.couponId, table.productId).where(sql`${table.productId} IS NOT NULL`),
+  check("coupon_scopes_one_target_check", sql`(${table.categoryId} IS NULL) <> (${table.productId} IS NULL)`),
 ]);
 
 export const productImages = pgTable("product_images", {
@@ -150,6 +206,7 @@ export const orders = pgTable("orders", {
   tax: integer("tax").notNull(),
   discount: integer("discount").default(0).notNull(),
   total: integer("total").notNull(),
+  couponId: uuid("coupon_id").references(() => coupons.id, { onDelete: "set null" }),
   couponCode: varchar("coupon_code", { length: 50 }),
   shippingAddress: jsonb("shipping_address").notNull(),
   ...timestamps,
@@ -169,12 +226,15 @@ export const orderItems = pgTable("order_items", {
   sku: varchar("sku", { length: 80 }).notNull(),
   quantity: integer("quantity").notNull(),
   unitPrice: integer("unit_price").notNull(),
+  couponDiscount: integer("coupon_discount").default(0).notNull(),
+  couponEligibleSubtotal: integer("coupon_eligible_subtotal").default(0).notNull(),
   imageUrl: text("image_url"),
   ...timestamps,
 }, (table) => [
   index("order_items_order_idx").on(table.orderId),
   check("order_items_quantity_positive", sql`${table.quantity} > 0`),
   check("order_items_unit_price_nonnegative", sql`${table.unitPrice} >= 0`),
+  check("order_items_coupon_amounts_nonnegative", sql`${table.couponDiscount} >= 0 AND ${table.couponEligibleSubtotal} >= 0`),
 ]);
 
 export const payments = pgTable("payments", {
@@ -239,10 +299,12 @@ export const returnItems = pgTable("return_items", {
   returnId: uuid("return_id").notNull().references(() => returns.id, { onDelete: "cascade" }),
   orderItemId: uuid("order_item_id").notNull().references(() => orderItems.id, { onDelete: "restrict" }),
   quantity: integer("quantity").notNull(),
+  couponDiscountAmount: integer("coupon_discount_amount").default(0).notNull(),
   ...timestamps,
 }, (table) => [
   index("return_items_return_idx").on(table.returnId),
   check("return_items_quantity_positive", sql`${table.quantity} > 0`),
+  check("return_items_coupon_discount_nonnegative", sql`${table.couponDiscountAmount} >= 0`),
 ]);
 
 export const auditLogs = pgTable("audit_logs", {
@@ -258,21 +320,47 @@ export const auditLogs = pgTable("audit_logs", {
   index("audit_logs_actor_idx").on(table.actorUserId, table.createdAt),
 ]);
 
-export const coupons = pgTable("coupons", {
+export const couponRedemptions = pgTable("coupon_redemptions", {
   id: uuid("id").defaultRandom().primaryKey(),
-  code: varchar("code", { length: 50 }).notNull().unique(),
-  type: varchar("type", { length: 20 }).notNull(),
-  value: integer("value").notNull(),
-  minOrder: integer("min_order").default(0).notNull(),
-  maxUses: integer("max_uses"),
-  usedCount: integer("used_count").default(0).notNull(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }),
-  isActive: boolean("is_active").default(true).notNull(),
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "restrict" }),
+  orderId: uuid("order_id").notNull().unique().references(() => orders.id, { onDelete: "restrict" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  code: varchar("code", { length: 50 }).notNull(),
+  ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+  ownerEmail: varchar("owner_email", { length: 255 }),
+  eligibleSubtotal: integer("eligible_subtotal").notNull(),
+  discountAmount: integer("discount_amount").notNull(),
+  status: couponRedemptionStatus("status").default("reserved").notNull(),
+  redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
   ...timestamps,
 }, (table) => [
-  check("coupons_type_valid", sql`${table.type} IN ('percentage', 'fixed')`),
-  check("coupons_value_positive", sql`${table.value} > 0`),
-  check("coupons_usage_nonnegative", sql`${table.usedCount} >= 0 AND (${table.maxUses} IS NULL OR ${table.usedCount} <= ${table.maxUses})`),
+  index("coupon_redemptions_coupon_status_idx").on(table.couponId, table.status),
+  index("coupon_redemptions_user_status_idx").on(table.couponId, table.userId, table.status),
+  index("coupon_redemptions_owner_idx").on(table.ownerUserId, table.status),
+  check("coupon_redemptions_amounts_nonnegative", sql`${table.eligibleSubtotal} >= 0 AND ${table.discountAmount} >= 0`),
+]);
+
+export const couponEvents = pgTable("coupon_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  couponId: uuid("coupon_id").references(() => coupons.id, { onDelete: "set null" }),
+  couponCode: varchar("coupon_code", { length: 50 }),
+  eventType: varchar("event_type", { length: 40 }).notNull(),
+  actorType: varchar("actor_type", { length: 20 }).default("system").notNull(),
+  actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  actorEmail: varchar("actor_email", { length: 255 }),
+  targetUserId: uuid("target_user_id").references(() => users.id, { onDelete: "set null" }),
+  orderId: uuid("order_id").references(() => orders.id, { onDelete: "set null" }),
+  attemptedCode: varchar("attempted_code", { length: 50 }),
+  reason: text("reason"),
+  oldValue: jsonb("old_value"),
+  newValue: jsonb("new_value"),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("coupon_events_coupon_created_idx").on(table.couponId, table.createdAt),
+  index("coupon_events_actor_created_idx").on(table.actorUserId, table.createdAt),
+  index("coupon_events_order_idx").on(table.orderId),
 ]);
 
 export const banners = pgTable("banners", {

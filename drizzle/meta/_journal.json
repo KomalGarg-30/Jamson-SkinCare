@@ -71,6 +71,20 @@
       "when": 1794740000000,
       "tag": "0009_merge_skin_category",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798103726361,
+      "tag": "0010_loud_secret_warriors",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798103808911,
+      "tag": "0011_loving_tomas",
+      "breakpoints": true
     }
   ]
 }

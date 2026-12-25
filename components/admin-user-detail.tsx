@@ -15,7 +15,7 @@ type Data = {
   items: { orderId: string; productName: string; quantity: number; unitPrice: number }[];
   returns: { id: string; orderId: string; reason: string; status: string; refundAmount: number; providerRefundId: string | null; refundedAt: string | null; createdAt: string; photos: string[] }[];
   payments: { id: string; orderId: string; provider: string; providerPaymentId: string | null; amount: number; status: string; createdAt: string }[];
-  cart: { productId: string; name: string; quantity: number; price: number; discountPrice: number | null }[];
+  cart: { productId: string; name: string; quantity: number; price: number }[];
   wishlist: { productId: string; name: string; price: number; slug: string }[];
   reviews: { id: string; productId: string; productName: string; rating: number; title: string | null; body: string; isApproved: boolean; createdAt: string }[];
   activity: { id: string; actorUserId: string | null; actorName: string | null; actorEmail: string | null; action: string; oldValue: unknown; newValue: unknown; createdAt: string }[];
@@ -151,7 +151,7 @@ export function AdminUserDetail() {
       <div><p className="font-mono">Order #{payment.orderId.slice(0, 8).toUpperCase()}</p><p className="mt-1 capitalize text-ink/55">{payment.provider} · {payment.providerPaymentId || "COD"} · {payment.status}</p><p className="text-xs text-ink/50">{new Date(payment.createdAt).toLocaleString()}</p></div><strong>{formatPrice(payment.amount)}</strong>
     </article>) : <Empty>No payment transactions yet.</Empty>}</div>}
     {tab === "Cart & Wishlist" && <div className="mt-5 grid gap-5 lg:grid-cols-2">
-      <article className="rounded-2xl bg-white p-5"><h2 className="font-serif text-2xl">Cart</h2>{data.cart.length ? data.cart.map((item) => <p key={item.productId} className="border-b border-ink/5 py-3 text-sm">{item.name} × {item.quantity} · {formatPrice(item.discountPrice ?? item.price)}</p>) : <p className="mt-3 text-sm text-ink/55">Cart is empty.</p>}</article>
+      <article className="rounded-2xl bg-white p-5"><h2 className="font-serif text-2xl">Cart</h2>{data.cart.length ? data.cart.map((item) => <p key={item.productId} className="border-b border-ink/5 py-3 text-sm">{item.name} × {item.quantity} · {formatPrice(item.price)}</p>) : <p className="mt-3 text-sm text-ink/55">Cart is empty.</p>}</article>
       <article className="rounded-2xl bg-white p-5"><h2 className="font-serif text-2xl">Wishlist</h2>{data.wishlist.length ? data.wishlist.map((item) => <p key={item.productId} className="border-b border-ink/5 py-3 text-sm">{item.name} · {formatPrice(item.price)}</p>) : <p className="mt-3 text-sm text-ink/55">Wishlist is empty.</p>}</article>
     </div>}
     {tab === "Reviews" && <div className="mt-5 grid gap-3">{data.reviews.length ? data.reviews.map((review) => <article key={review.id} className="flex flex-wrap justify-between gap-4 rounded-2xl bg-white p-5">

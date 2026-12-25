@@ -1,9 +1,9 @@
-import { and, eq, isNotNull, lt, or } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { auditLogs, cartItems, emailOtps, orders, passwordResetTokens, payments, rateLimitBuckets, users, webhookEvents } from "@/db/schema";
+import { auditLogs, cartItems, couponEvents, coupons, emailOtps, orders, passwordResetTokens, payments, rateLimitBuckets, users, webhookEvents } from "@/db/schema";
 import { db } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { markOrderPaid, razorpayClient, releaseReservedStock } from "@/lib/payment-service";
+import { markOrderPaid, razorpayClient, releaseCouponReservation, releaseReservedStock } from "@/lib/payment-service";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -45,6 +45,7 @@ export async function expirePendingOrders() {
       }).where(and(eq(orders.id, order.orderId), eq(orders.status, "pending_payment"))).returning({ id: orders.id });
       if (!cancelled) return;
       await releaseReservedStock(tx, order.orderId);
+      await releaseCouponReservation(tx, order.orderId, "Unpaid order reservation expired.");
       await tx.update(payments).set({ status: "expired", updatedAt: now }).where(eq(payments.orderId, order.orderId));
       expired++;
     });
@@ -57,6 +58,18 @@ export async function GET(request: Request) {
   try {
     const now = new Date();
     const expiry = await expirePendingOrders();
+    const expiredCoupons = await db.update(coupons).set({ expiredAtLoggedAt: now, updatedAt: now })
+      .where(and(lt(coupons.expiresAt, now), isNull(coupons.expiredAtLoggedAt)))
+      .returning({ id: coupons.id, code: coupons.code });
+    if (expiredCoupons.length) {
+      await db.insert(couponEvents).values(expiredCoupons.map((coupon) => ({
+        couponId: coupon.id,
+        couponCode: coupon.code,
+        eventType: "expired",
+        actorType: "system",
+        reason: "Coupon validity period ended.",
+      })));
+    }
     const cartCutoff = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
     const webhookCutoff = new Date(now.getTime() - 180 * 24 * 60 * 60 * 1000);
     const pendingSignupCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -73,6 +86,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       status: "ok",
       expiredPayments: expiry,
+      expiredCoupons: expiredCoupons.length,
       deleted: { passwordResetTokens: resetTokens.length, emailOtps: otps.length, pendingSignups: pendingUsers.length, staleCartItems: carts.length, rateLimits: limits.length, webhookEvents: events.length, auditLogs: auditRows },
     });
   } catch (error) {

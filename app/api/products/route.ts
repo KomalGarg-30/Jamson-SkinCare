@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       : sort === "popular" ? desc(products.reviewCount) : desc(products.createdAt);
     const rows = await db.select({
       id: products.id, name: products.name, slug: products.slug, description: products.description,
-      price: products.price, discountPrice: products.discountPrice, stock: products.stock,
+      price: products.price, stock: products.stock,
       rating: products.rating, reviewCount: products.reviewCount, featured: products.featured,
       categoryName: categories.name, categorySlug: categories.slug,
       image: sql<string | null>`(SELECT url FROM product_images WHERE product_id = ${products.id} ORDER BY is_main DESC, position ASC, created_at ASC, id ASC LIMIT 1)`,

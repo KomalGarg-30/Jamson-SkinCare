@@ -1,10 +1,10 @@
 import { after, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { orders, paymentDiscrepancies, payments, refunds, users, webhookEvents } from "@/db/schema";
+import { auditLogs, couponEvents, couponRedemptions, orders, paymentDiscrepancies, payments, refunds, returns, users, webhookEvents } from "@/db/schema";
 import { errorResponse } from "@/lib/api";
 import { db } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { markOrderPaid, razorpayClient, verifyWebhookSignature } from "@/lib/payment-service";
+import { markOrderPaid, razorpayClient, recordCouponRefund, verifyWebhookSignature } from "@/lib/payment-service";
 import { sendEmail } from "@/lib/email";
 import { orderEmail } from "@/lib/email-templates";
 
@@ -35,6 +35,7 @@ function safePayload(entity: RecordValue | null) {
     status: typeof entity.status === "string" ? entity.status : null,
     error_code: typeof entity.error_code === "string" ? entity.error_code : null,
     error_description: typeof entity.error_description === "string" ? entity.error_description : null,
+    refund_id: isRecord(entity.notes) && typeof entity.notes.refundId === "string" ? entity.notes.refundId : null,
   };
 }
 
@@ -45,6 +46,17 @@ function scheduleEmail(userId: string, text: string) {
       if (user) await sendEmail({ to: user.email, ...orderEmail("confirmation", text) });
     } catch (error) {
       console.error("Payment email notification failed.", { name: error instanceof Error ? error.name : "UnknownError" });
+    }
+  });
+}
+
+function scheduleRefundEmail(userId: string, returnId: string) {
+  after(async () => {
+    try {
+      const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+      if (user) await sendEmail({ to: user.email, ...orderEmail("refund_processed", `The refund for return ${returnId} has been processed.`) });
+    } catch (error) {
+      console.error("Refund confirmation email failed.", { name: error instanceof Error ? error.name : "UnknownError" });
     }
   });
 }
@@ -67,7 +79,11 @@ export async function POST(request: Request) {
     const [accepted] = await db.insert(webhookEvents).values({
       eventId, eventType, payload: safePayload(entity),
     }).onConflictDoNothing().returning({ eventId: webhookEvents.eventId });
-    if (!accepted) return NextResponse.json({ received: true, duplicate: true });
+    if (!accepted) {
+      const [existingEvent] = await db.select({ status: webhookEvents.status }).from(webhookEvents)
+        .where(eq(webhookEvents.eventId, eventId)).limit(1);
+      if (existingEvent?.status === "processed") return NextResponse.json({ received: true, duplicate: true });
+    }
 
     const env = getEnv();
     if (eventType === "payment.captured" || eventType === "order.paid") {
@@ -108,20 +124,109 @@ export async function POST(request: Request) {
     } else if (eventType === "payment.failed") {
       const providerOrderId = typeof entity?.order_id === "string" ? entity.order_id : null;
       if (providerOrderId) {
-        await db.update(payments).set({
+        const [failedPayment] = await db.update(payments).set({
           status: "failed",
           failureReason: typeof entity?.error_description === "string" ? entity.error_description : "Payment failed",
           updatedAt: new Date(),
-        }).where(eq(payments.providerOrderId, providerOrderId));
+        }).where(eq(payments.providerOrderId, providerOrderId)).returning({ orderId: payments.orderId });
+        if (failedPayment) {
+          const [redemption] = await db.select({
+            couponId: couponRedemptions.couponId,
+            code: couponRedemptions.code,
+            userId: couponRedemptions.userId,
+          }).from(couponRedemptions).where(eq(couponRedemptions.orderId, failedPayment.orderId)).limit(1);
+          if (redemption) await db.insert(couponEvents).values({
+            couponId: redemption.couponId,
+            couponCode: redemption.code,
+            eventType: "failed_attempt",
+            actorType: "system",
+            targetUserId: redemption.userId,
+            orderId: failedPayment.orderId,
+            reason: typeof entity?.error_description === "string" ? entity.error_description : "Payment failed.",
+          });
+        }
       }
     } else if (eventType.startsWith("refund.")) {
       const refundId = typeof entity?.id === "string" ? entity.id : null;
       if (refundId) {
         const status = eventType === "refund.processed" ? "processed" : eventType === "refund.failed" ? "failed" : "pending";
-        const [refund] = await db.update(refunds).set({ status, updatedAt: new Date() })
-          .where(eq(refunds.razorpayRefundId, refundId)).returning({ paymentId: refunds.paymentId });
-        if (refund && status === "processed") {
-          await db.update(payments).set({ status: "refunded", updatedAt: new Date() }).where(eq(payments.id, refund.paymentId));
+        const notes = entity?.notes;
+        const noteRefundId = isRecord(notes) && typeof notes.refundId === "string" ? notes.refundId : null;
+        const processed = await db.transaction(async (tx) => {
+          let [refund] = await tx.select({
+            id: refunds.id,
+            paymentId: refunds.paymentId,
+            returnId: refunds.returnId,
+            amount: refunds.amount,
+            status: refunds.status,
+            razorpayRefundId: refunds.razorpayRefundId,
+          }).from(refunds).where(eq(refunds.razorpayRefundId, refundId)).for("update").limit(1);
+          if (!refund && noteRefundId) {
+            [refund] = await tx.select({
+              id: refunds.id,
+              paymentId: refunds.paymentId,
+              returnId: refunds.returnId,
+              amount: refunds.amount,
+              status: refunds.status,
+              razorpayRefundId: refunds.razorpayRefundId,
+            }).from(refunds).where(eq(refunds.id, noteRefundId)).for("update").limit(1);
+          }
+          if (!refund) return { matched: false as const };
+          if (refund.razorpayRefundId && refund.razorpayRefundId !== refundId) {
+            return { matched: false as const };
+          }
+          if (refund.status === "processed" || (refund.status === "failed" && status === "pending")) {
+            return { matched: true as const, userId: null, returnId: null };
+          }
+          await tx.update(refunds).set({
+            razorpayRefundId: refundId,
+            status,
+            updatedAt: new Date(),
+          }).where(eq(refunds.id, refund.id));
+          if (status === "failed" && refund.returnId) {
+            await tx.update(returns).set({ refundRequestedAt: null, updatedAt: new Date() })
+              .where(eq(returns.id, refund.returnId));
+          }
+          if (status !== "processed") return { matched: true as const, userId: null, returnId: null };
+          const [payment] = await tx.select({
+            id: payments.id,
+            orderId: payments.orderId,
+            amount: payments.amount,
+            refundedAmount: payments.refundedAmount,
+          }).from(payments).where(eq(payments.id, refund.paymentId)).for("update").limit(1);
+          if (!payment) return { matched: false as const };
+          const refundedAmount = payment.refundedAmount + refund.amount;
+          await tx.update(payments).set({
+            refundedAmount,
+            status: refundedAmount >= payment.amount ? "refunded" : "paid",
+            updatedAt: new Date(),
+          }).where(eq(payments.id, payment.id));
+          let returnUserId: string | null = null;
+          if (refund.returnId) {
+            const [updatedReturn] = await tx.update(returns).set({
+              status: "refunded",
+              refundedAt: new Date(),
+              refundRequestedAt: null,
+              updatedAt: new Date(),
+            }).where(eq(returns.id, refund.returnId)).returning({ id: returns.id, userId: returns.userId });
+            if (updatedReturn) {
+              returnUserId = updatedReturn.userId;
+              await tx.insert(auditLogs).values({
+                targetUserId: updatedReturn.userId,
+                action: "return_refunded",
+                oldValue: { status: "received" },
+                newValue: { status: "refunded", amount: refund.amount, providerRefundId: refundId },
+              });
+            }
+          }
+          await recordCouponRefund(tx, payment.orderId, refund.amount, undefined, refund.returnId ?? undefined);
+          return { matched: true as const, userId: returnUserId, returnId: refund.returnId };
+        });
+        if (!processed.matched) {
+          return NextResponse.json({ error: "Refund record is not ready yet." }, { status: 503 });
+        }
+        if (status === "processed" && processed.userId && processed.returnId) {
+          scheduleRefundEmail(processed.userId, processed.returnId);
         }
       }
     }

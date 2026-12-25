@@ -9,7 +9,7 @@ import { formatPrice } from "@/lib/utils";
 import { StoreImage } from "@/components/store-image";
 
 type Detail = {
-  products: { id: string; name: string; description: string; ingredients: string | null; howToUse: string | null; price: number; discountPrice: number | null; stock: number; rating: number; reviewCount: number; brand: string };
+  products: { id: string; name: string; description: string; ingredients: string | null; howToUse: string | null; price: number; stock: number; rating: number; reviewCount: number; brand: string };
   categories: { name: string; slug: string };
   images: { id: string; url: string; altText: string }[];
   reviews: { id: string; rating: number; title: string | null; body: string; customer: string; createdAt: string }[];
@@ -121,7 +121,7 @@ export function ProductDetail({ slug }: { slug: string }) {
         <p className="text-xs font-semibold uppercase tracking-[.18em] text-sage-dark">{detail.categories.name} · {product.brand}</p>
         <h1 className="mt-3 font-serif text-4xl leading-tight md:text-5xl">{product.name}</h1>
         <div className="mt-4 flex items-center gap-2 text-sm"><span className="flex items-center gap-1"><Star className="fill-amber-400 text-amber-400" size={16} />{(product.rating / 100).toFixed(1)}</span><span className="text-ink/50">({product.reviewCount} reviews)</span></div>
-        <div className="mt-6 flex items-baseline gap-3">{product.discountPrice ? <><span className="text-2xl font-semibold">{formatPrice(product.discountPrice)}</span><span className="text-base text-ink/45 line-through">{formatPrice(product.price)}</span></> : <span className="text-2xl font-semibold">{formatPrice(product.price)}</span>}</div>
+        <div className="mt-6 flex items-baseline gap-3"><span className="text-2xl font-semibold">{formatPrice(product.price)}</span></div>
         <p className="mt-6 leading-7 text-ink/70">{product.description}</p>
         <p className={`mt-4 text-sm ${product.stock > 0 ? "text-sage-dark" : "text-rose"}`}>{product.stock > 0 ? `${product.stock > 10 ? "In stock" : `Only ${product.stock} left`}` : "Currently out of stock"}</p>
         <div className="mt-6 flex flex-wrap items-center gap-3">

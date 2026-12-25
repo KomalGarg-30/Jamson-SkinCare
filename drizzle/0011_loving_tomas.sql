@@ -1,0 +1,1 @@
+ALTER TABLE "coupons" ADD CONSTRAINT "coupons_percentage_range" CHECK ("coupons"."type" <> 'percentage' OR "coupons"."value" BETWEEN 1 AND 100);

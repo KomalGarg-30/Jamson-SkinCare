@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { errorResponse } from "@/lib/api";
 import { z } from "zod";
+import { releaseCouponReservation } from "@/lib/payment-service";
 
 export async function GET() {
   try {
@@ -34,6 +35,7 @@ export async function PATCH(request: Request) {
           .set({ stock: sql`${products.stock} + ${item.quantity}`, updatedAt: new Date() })
           .where(eq(products.id, item.productId));
       }
+      await releaseCouponReservation(tx, order.id, "Order cancelled before payment was collected.", user.id);
       return "cancelled";
     });
     if (result === "missing") return NextResponse.json({ error: "Order not found." }, { status: 404 });

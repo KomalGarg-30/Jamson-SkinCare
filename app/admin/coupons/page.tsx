@@ -1,2 +1,2 @@
-import { AdminResource } from "@/components/admin-resource";
-export default function AdminCouponsPage() { return <AdminResource resource="coupons" />; }
+import { AdminCouponsDashboard } from "@/components/admin-coupons-dashboard";
+export default function AdminCouponsPage() { return <AdminCouponsDashboard />; }

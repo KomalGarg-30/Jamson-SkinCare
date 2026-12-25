@@ -7,14 +7,28 @@ import { formatPrice } from "@/lib/utils";
 import { ReturnRequestForm } from "@/components/return-request-form";
 import { StoreImage } from "@/components/store-image";
 
-const sections = ["Overview", "My Orders", "My Returns", "My Payments", "Addresses", "Wishlist", "My Reviews", "Profile & Security"] as const;
+const sections = ["Overview", "My Orders", "My Returns", "My Payments", "My Coupons", "Addresses", "Wishlist", "My Reviews", "Profile & Security"] as const;
 type Section = typeof sections[number];
+type OwnedCoupon = {
+  id: string;
+  code: string;
+  kind: "influencer" | "personal";
+  type: "percentage" | "fixed";
+  value: number;
+  maxDiscount: number | null;
+  startsAt: string;
+  expiresAt: string;
+  status: string;
+  stats: { uses: number; itemsSold: number; grossSales: number; discountGiven: number; refunds: number; netSales: number };
+};
+type CouponHistory = { id: string; couponId: string | null; eventType: string; createdAt: string };
+type CouponDashboard = { coupons: OwnedCoupon[]; summary: OwnedCoupon["stats"]; history: CouponHistory[] };
 type AccountData = {
   user: { id: string; name: string; email: string; phone: string | null; role: string; createdAt: string; lastLoginAt: string | null };
   orders: { id: string; status: string; paymentStatus: string; paymentMethod: string; total: number; createdAt: string }[];
   items: { id: string; orderId: string; productId: string | null; productName: string; quantity: number; unitPrice: number; image: string | null }[];
   addresses: { id: string; name: string; phone: string; line1: string; line2: string | null; city: string; state: string; pincode: string; country: string; isDefault: boolean }[];
-  cart: { productId: string; name: string; slug: string; quantity: number; price: number; discountPrice: number | null; stock: number }[];
+  cart: { productId: string; name: string; slug: string; quantity: number; price: number; stock: number }[];
   wishlist: { productId: string; name: string; slug: string; price: number; image: string | null }[];
   reviews: { id: string; productId: string; orderId: string; productName: string; rating: number; title: string | null; body: string; isApproved: boolean; createdAt: string }[];
   returns: { id: string; orderId: string; reason: string; comment: string | null; photos: string[]; status: string; refundAmount: number; providerRefundId: string | null; refundedAt: string | null; adminNotes: string | null; createdAt: string }[];
@@ -29,6 +43,7 @@ const returnSteps = ["requested", "approved", "picked_up", "received", "refunded
 
 export function AccountDashboard() {
   const [data, setData] = useState<AccountData | null>(null);
+  const [couponData, setCouponData] = useState<CouponDashboard>({ coupons: [], summary: { uses: 0, itemsSold: 0, grossSales: 0, discountGiven: 0, refunds: 0, netSales: 0 }, history: [] });
   const [section, setSection] = useState<Section>("Overview");
   const [returnOrderId, setReturnOrderId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -37,11 +52,13 @@ export function AccountDashboard() {
   const router = useRouter();
 
   const load = useCallback(async () => {
-    const response = await fetch("/api/account");
-    if (response.status === 401) { router.replace(`/login?next=${encodeURIComponent("/account")}`); return; }
-    const result = await response.json();
+    const [response, couponResponse] = await Promise.all([fetch("/api/account"), fetch("/api/account/coupons")]);
+    if (response.status === 401 || couponResponse.status === 401) { router.replace(`/login?next=${encodeURIComponent("/account")}`); return; }
+    const [result, couponResult] = await Promise.all([response.json(), couponResponse.json()]);
     if (!response.ok) throw new Error(result.error || "Could not load your account.");
+    if (!couponResponse.ok) throw new Error(couponResult.error || "Could not load your coupons.");
     setData(result);
+    setCouponData(couponResult);
     setError("");
   }, [router]);
 
@@ -202,6 +219,30 @@ export function AccountDashboard() {
             {!data.payments.length && !data.returns.some((item) => item.status === "refunded") && <Empty>No payments or refunds yet.</Empty>}
           </div>
         </div>}
+        {section === "My Coupons" && <div>
+          <h2 className="font-serif text-2xl">My Coupons</h2>
+          <p className="mt-2 text-sm text-ink/60">Coupon performance and order history for coupons assigned to your verified account. Customer details are never shown here.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <Summary label="Orders using your coupons" value={String(couponData.summary.uses)} />
+            <Summary label="Items sold" value={String(couponData.summary.itemsSold)} />
+            <Summary label="Net sales" value={formatPrice(couponData.summary.netSales)} />
+          </div>
+          {couponData.coupons.length ? <div className="mt-4 grid gap-4">{couponData.coupons.map((coupon) => <article key={coupon.id} className="rounded-2xl bg-white p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-lg font-semibold">{coupon.code}</p><p className="mt-1 text-xs capitalize text-ink/55">{coupon.kind} · {coupon.type === "percentage" ? `${coupon.value}% off` : `${formatPrice(coupon.value)} off`}</p></div><Status value={coupon.status} /></div>
+            <p className="mt-2 text-xs text-ink/55">Valid {new Date(coupon.startsAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} – {new Date(coupon.expiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</p>
+            <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+              <CouponMetric label="Uses" value={String(coupon.stats.uses)} />
+              <CouponMetric label="Items sold" value={String(coupon.stats.itemsSold)} />
+              <CouponMetric label="Sales" value={formatPrice(coupon.stats.grossSales)} />
+              <CouponMetric label="Discount given" value={formatPrice(coupon.stats.discountGiven)} />
+              <CouponMetric label="Refunds" value={formatPrice(coupon.stats.refunds)} />
+              <CouponMetric label="Net sales" value={formatPrice(coupon.stats.netSales)} />
+            </div>
+          </article>)}</div> : <Empty>No coupons are currently assigned to your account.</Empty>}
+          <div className="mt-5 rounded-2xl bg-white p-5"><h3 className="font-serif text-xl">Recent coupon history</h3>
+            {couponData.history.length ? <ul className="mt-3 grid gap-2 text-sm">{couponData.history.map((event) => <li key={event.id} className="flex flex-wrap justify-between gap-2"><span className="capitalize">{couponData.coupons.find((coupon) => coupon.id === event.couponId)?.code ?? "Coupon"} · {event.eventType.replaceAll("_", " ")}</span><time className="text-xs text-ink/50">{new Date(event.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</time></li>)}</ul> : <p className="mt-3 text-sm text-ink/55">No coupon activity yet.</p>}
+          </div>
+        </div>}
         {section === "Addresses" && <div>
           <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-serif text-2xl">Saved addresses</h2><Link href="/profile" className="text-sm text-sage-dark underline">Add or edit addresses</Link></div>
           <div className="mt-4 grid gap-3">{data.addresses.map((address) => <article key={address.id} className="rounded-2xl bg-white p-5">
@@ -270,6 +311,10 @@ function Status({ value }: { value: string }) {
 
 function Summary({ label, value }: { label: string; value: string }) {
   return <article className="rounded-2xl bg-white p-5"><p className="text-sm text-ink/55">{label}</p><p className="mt-2 font-serif text-2xl">{value}</p></article>;
+}
+
+function CouponMetric({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-lg bg-sand/60 p-3"><p className="text-xs text-ink/55">{label}</p><p className="mt-1 font-medium">{value}</p></div>;
 }
 
 function Empty({ children }: { children: React.ReactNode }) {

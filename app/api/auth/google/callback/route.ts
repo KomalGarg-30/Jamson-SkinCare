@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import { db } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { getEnv } from "@/lib/env";
+import { linkPendingCouponAssignments } from "@/lib/coupon-assignments";
 
 function failure(request: Request) {
   return NextResponse.redirect(new URL("/login?error=google", request.url));
@@ -58,6 +59,7 @@ export async function GET(request: Request) {
         name: profile.name.trim(), email, passwordHash, emailVerified: true, emailVerifiedAt: new Date(), lastLoginAt: new Date(),
       }).returning({ id: users.id, name: users.name, email: users.email, role: users.role, sessionVersion: users.sessionVersion });
     if (!user) return failure(request);
+    await db.transaction((tx) => linkPendingCouponAssignments(tx, user.id, user.email));
     await createSession(user);
     const response = NextResponse.redirect(new URL(next, url.origin));
     response.cookies.delete("decotrin_google_state");

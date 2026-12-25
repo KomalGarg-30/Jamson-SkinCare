@@ -1,15 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import Razorpay from "razorpay";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { addresses, cartItems, coupons, orderItems, orders, payments, productImages, products, settings } from "@/db/schema";
+import {
+  addresses,
+  cartItems,
+  couponAssignments,
+  couponEvents,
+  couponRedemptions,
+  couponScopes,
+  coupons,
+  orderItems,
+  orders,
+  payments,
+  productImages,
+  products,
+  settings,
+} from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { errorResponse } from "@/lib/api";
 import { db } from "@/lib/db";
 import { getEnv, requireEnv } from "@/lib/env";
 import { finalizeReservedStock, paymentExpiryDate, paymentAmountInPaise } from "@/lib/payment-service";
 import { rateLimitMany } from "@/lib/rate-limit";
+import { normalizeCouponCode, validateCouponUse, type CouponRule } from "@/lib/coupon-policy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,26 +83,93 @@ export async function POST(request: Request) {
       const [userCart] = await tx.select({ total: count() }).from(cartItems).where(eq(cartItems.userId, user.id));
       if (!userCart?.total) throw new Error("Your cart is empty.");
       const cart = await tx.select({
+        cartItemId: cartItems.id,
         productId: products.id, name: products.name, sku: products.sku, price: products.price,
-        discountPrice: products.discountPrice, shippingPrice: products.shippingPrice, quantity: cartItems.quantity, imageUrl: productImages.url,
+        categoryId: products.categoryId, shippingPrice: products.shippingPrice, quantity: cartItems.quantity, imageUrl: productImages.url,
       }).from(cartItems).innerJoin(products, eq(cartItems.productId, products.id))
         .leftJoin(productImages, and(eq(productImages.productId, products.id), eq(productImages.isMain, true)))
         .where(and(eq(cartItems.userId, user.id), eq(products.isActive, true)));
       if (!cart.length) throw new Error("Your cart is empty.");
-      const subtotal = cart.reduce((sum, item) => sum + (item.discountPrice ?? item.price) * item.quantity, 0);
+      const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
       const itemShipping = cart.reduce((sum, item) => sum + item.shippingPrice * item.quantity, 0);
       const shipping = subtotal >= shippingThreshold ? 0 : itemShipping;
       const tax = Math.round(subtotal * taxPercent / 100);
       let discount = 0;
       let coupon: typeof coupons.$inferSelect | undefined;
+      let couponAllocations = new Map<string, number>();
+      let couponOwner: { email: string; userId: string | null } | undefined;
       if (input.couponCode) {
-        const [found] = await tx.select().from(coupons).where(eq(coupons.code, input.couponCode.toUpperCase())).limit(1);
-        if (!found || !found.isActive || (found.expiresAt && found.expiresAt < new Date()) ||
-            (found.maxUses !== null && found.usedCount >= found.maxUses) || subtotal < found.minOrder) {
-          throw new Error("That coupon is invalid, expired, or not applicable to this order.");
+        const code = normalizeCouponCode(input.couponCode);
+        const [found] = await tx.select().from(coupons)
+          .where(eq(coupons.code, code)).for("update").limit(1);
+        const [assignment] = found
+          ? await tx.select({ email: couponAssignments.email, userId: couponAssignments.userId })
+            .from(couponAssignments)
+            .where(and(eq(couponAssignments.couponId, found.id), isNull(couponAssignments.removedAt)))
+            .limit(1)
+          : [];
+        const scopes = found
+          ? await tx.select({ categoryId: couponScopes.categoryId, productId: couponScopes.productId })
+            .from(couponScopes).where(eq(couponScopes.couponId, found.id))
+          : [];
+        const [customerUsage] = found
+          ? await tx.select({ total: count() }).from(couponRedemptions)
+            .where(and(
+              eq(couponRedemptions.couponId, found.id),
+              eq(couponRedemptions.userId, user.id),
+              inArray(couponRedemptions.status, ["reserved", "redeemed"]),
+            ))
+          : [{ total: 0 }];
+        const rule: CouponRule | null = found ? {
+          code: found.code,
+          kind: found.kind,
+          type: found.type,
+          value: found.value,
+          maxDiscount: found.maxDiscount,
+          startsAt: found.startsAt,
+          expiresAt: found.expiresAt,
+          minOrder: found.minOrder,
+          maxUses: found.maxUses,
+          maxUsesPerCustomer: found.maxUsesPerCustomer,
+          isActive: found.isActive,
+          archivedAt: found.archivedAt,
+        } : null;
+        const validation = validateCouponUse({
+          coupon: rule,
+          assignment: assignment ?? null,
+          customer: { id: user.id, email: user.email },
+          scopes,
+          appliesToAll: found?.appliesToAll ?? false,
+          cart: cart.map((item) => ({
+            id: item.cartItemId,
+            productId: item.productId,
+            categoryId: item.categoryId,
+            unitPrice: item.price,
+            quantity: item.quantity,
+          })),
+          usage: { total: found?.usedCount ?? 0, customer: customerUsage?.total ?? 0 },
+        });
+        if ("error" in validation) {
+          await tx.insert(couponEvents).values({
+            couponId: found?.id ?? null,
+            couponCode: found?.code ?? null,
+            eventType: "failed_attempt",
+            actorType: "customer",
+            actorUserId: user.id,
+            actorEmail: user.email,
+            attemptedCode: code,
+            reason: validation.error,
+          });
+          return { error: validation.error } as const;
         }
         coupon = found;
-        discount = found.type === "percentage" ? Math.round(subtotal * found.value / 100) : Math.min(subtotal, found.value);
+        couponOwner = assignment ?? undefined;
+        discount = validation.discount;
+        couponAllocations = new Map(validation.lines.map((line) => [line.id, line.couponDiscount]));
+        await tx.update(coupons).set({
+          usedCount: sql`${coupons.usedCount} + 1`,
+          updatedAt: new Date(),
+        }).where(eq(coupons.id, found!.id));
       }
       const codCharge = input.paymentMethod === "cod" ? env.COD_EXTRA_CHARGE : 0;
       const total = paymentAmountInPaise(Math.max(0, subtotal + shipping + tax + codCharge - discount));
@@ -115,13 +197,50 @@ export async function POST(request: Request) {
         status: input.paymentMethod === "cod" ? "confirmed" : "pending_payment",
         paymentStatus: input.paymentMethod === "cod" ? "created" : "created",
         paymentMethod: input.paymentMethod, reservedUntil, idempotencyKey,
-        subtotal, shipping, tax, discount, total, couponCode: coupon?.code ?? null,
+        subtotal, shipping, tax, discount, total, couponId: coupon?.id ?? null, couponCode: coupon?.code ?? null,
         shippingAddress: { name: address.name, phone: address.phone, line1: address.line1, line2: address.line2, city: address.city, state: address.state, pincode: address.pincode, country: address.country },
       });
       await tx.insert(orderItems).values(cart.map((item) => ({
         orderId, productId: item.productId, productName: item.name, sku: item.sku,
-        quantity: item.quantity, unitPrice: item.discountPrice ?? item.price, imageUrl: item.imageUrl,
+        quantity: item.quantity, unitPrice: item.price,
+        couponDiscount: couponAllocations.get(item.cartItemId) ?? 0,
+        couponEligibleSubtotal: couponAllocations.has(item.cartItemId) ? item.price * item.quantity : 0,
+        imageUrl: item.imageUrl,
       })));
+      if (coupon) {
+        const now = new Date();
+        await tx.insert(couponRedemptions).values({
+          couponId: coupon.id,
+          orderId,
+          userId: user.id,
+          code: coupon.code,
+          ownerUserId: couponOwner?.userId ?? null,
+          ownerEmail: couponOwner?.email ?? null,
+          eligibleSubtotal: cart.reduce((sum, item) => sum + (couponAllocations.has(item.cartItemId) ? item.price * item.quantity : 0), 0),
+          discountAmount: discount,
+          status: input.paymentMethod === "cod" ? "redeemed" : "reserved",
+          redeemedAt: input.paymentMethod === "cod" ? now : null,
+        });
+        await tx.insert(couponEvents).values({
+          couponId: coupon.id,
+          couponCode: coupon.code,
+          eventType: "applied",
+          actorType: "customer",
+          actorUserId: user.id,
+          actorEmail: user.email,
+          orderId,
+          metadata: { discount, eligibleSubtotal: cart.reduce((sum, item) => sum + (couponAllocations.has(item.cartItemId) ? item.price * item.quantity : 0), 0) },
+        });
+        if (input.paymentMethod === "cod") {
+          await tx.insert(couponEvents).values({
+            couponId: coupon.id,
+            couponCode: coupon.code,
+            eventType: "redeemed",
+            actorType: "system",
+            orderId,
+          });
+        }
+      }
       const [payment] = await tx.insert(payments).values({
         orderId, userId: user.id, provider: input.paymentMethod, amount: total, status: input.paymentMethod === "cod" ? "created" : "created",
       }).returning({ id: payments.id });
@@ -133,6 +252,7 @@ export async function POST(request: Request) {
       return { orderId, total, paymentId: payment.id };
     });
 
+    if ("error" in created) return NextResponse.json({ error: created.error }, { status: 400 });
     if (input.paymentMethod === "cod") {
       return NextResponse.json({ orderId: created.orderId, amount: created.total, currency: env.CURRENCY, razorpayOrderId: null, publicKeyId: null }, { status: 201 });
     }

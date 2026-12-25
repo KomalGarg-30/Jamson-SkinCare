@@ -11,7 +11,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
       products: {
         id: products.id, categoryId: products.categoryId, name: products.name, slug: products.slug,
         description: products.description, ingredients: products.ingredients, howToUse: products.howToUse,
-        brand: products.brand, price: products.price, discountPrice: products.discountPrice,
+        brand: products.brand, price: products.price,
         stock: products.stock, rating: products.rating, reviewCount: products.reviewCount,
       },
       categories: {

@@ -1,5 +1,5 @@
 import Razorpay from "razorpay";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { after, NextResponse } from "next/server";
 import { auditLogs, orders, payments, refunds, returns, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { z } from "zod";
 import { sendEmail } from "@/lib/email";
 import { orderEmail } from "@/lib/email-templates";
+import { recordCouponRefund } from "@/lib/payment-service";
 
 function scheduleRefundEmail(userId: string, returnId: string) {
   after(async () => {
@@ -33,7 +34,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     const result = await db.transaction(async (tx) => {
       const [record] = await tx.select({
         id: returns.id, userId: returns.userId, orderId: returns.orderId, status: returns.status,
-        refundAmount: returns.refundAmount, refundedAt: returns.refundedAt, refundRequestedAt: returns.refundRequestedAt,
+        reason: returns.reason, refundAmount: returns.refundAmount,
+        refundedAt: returns.refundedAt, refundRequestedAt: returns.refundRequestedAt,
       }).from(returns).where(eq(returns.id, parsedId.data)).for("update").limit(1);
       if (!record) return { error: "Return request not found.", status: 404 as const };
       if (record.status === "refunded" || record.refundedAt) return { error: "This return has already been refunded.", status: 409 as const };
@@ -53,17 +55,29 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
           actorUserId: admin.id, targetUserId: record.userId, action: "return_refunded",
           oldValue: { status: "received" }, newValue: { status: "refunded", amount: record.refundAmount, method: "manual_cod" },
         });
+        await recordCouponRefund(tx, record.orderId, record.refundAmount, admin.id, record.id);
         return { record: updated, manual: true as const };
       }
       if (order.paymentMethod !== "razorpay" || order.paymentStatus !== "paid") {
         return { error: "The original online payment is not eligible for an automated refund.", status: 409 as const };
       }
-      const [payment] = await tx.select({ id: payments.id, providerPaymentId: payments.providerPaymentId })
-        .from(payments).where(eq(payments.orderId, record.orderId)).limit(1);
+      const [payment] = await tx.select({
+        id: payments.id, providerPaymentId: payments.providerPaymentId,
+        amount: payments.amount, refundedAmount: payments.refundedAmount,
+      }).from(payments).where(eq(payments.orderId, record.orderId)).for("update").limit(1);
       if (!payment?.providerPaymentId) return { error: "The original Razorpay payment ID is unavailable.", status: 409 as const };
+      const [pending] = await tx.select({ amount: sql<number>`COALESCE(sum(${refunds.amount}), 0)::int` })
+        .from(refunds).where(and(eq(refunds.paymentId, payment.id), eq(refunds.status, "pending")));
+      if (record.refundAmount > payment.amount - payment.refundedAmount - (pending?.amount ?? 0)) {
+        return { error: "This refund exceeds the remaining amount paid for the order.", status: 409 as const };
+      }
       const now = new Date();
       await tx.update(returns).set({ refundRequestedAt: now, updatedAt: now }).where(eq(returns.id, record.id));
-      return { record, paymentId: payment.providerPaymentId, paymentDbId: payment.id, manual: false as const };
+      const [refund] = await tx.insert(refunds).values({
+        paymentId: payment.id, returnId: record.id, amount: record.refundAmount,
+        status: "pending", reason: record.reason, createdBy: admin.id,
+      }).returning({ id: refunds.id });
+      return { record, paymentId: payment.providerPaymentId, paymentDbId: payment.id, refundId: refund.id, manual: false as const };
     });
 
     if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
@@ -79,34 +93,36 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
       });
       const refund = await razorpay.payments.refund(result.paymentId, {
         amount: result.record.refundAmount, receipt: result.record.id,
-        notes: { returnId: result.record.id, orderId: result.record.orderId },
+        notes: { returnId: result.record.id, orderId: result.record.orderId, refundId: result.refundId },
       });
       refundId = refund.id;
     } catch (error) {
       await db.update(returns).set({ refundRequestedAt: null, updatedAt: new Date() }).where(eq(returns.id, parsedId.data));
+      await db.update(refunds).set({ status: "failed", updatedAt: new Date() })
+        .where(and(eq(refunds.returnId, parsedId.data), eq(refunds.status, "pending")));
       return errorResponse(error);
     }
 
     const updated = await db.transaction(async (tx) => {
       const [record] = await tx.update(returns).set({
-        status: "refunded", providerRefundId: refundId, refundRequestedAt: null,
-        refundedAt: new Date(), updatedAt: new Date(),
+        providerRefundId: refundId, updatedAt: new Date(),
       }).where(and(eq(returns.id, parsedId.data), eq(returns.status, "received"), isNull(returns.refundedAt)))
         .returning();
-      if (record) await tx.insert(auditLogs).values({
-        actorUserId: admin.id, targetUserId: record.userId, action: "return_refunded",
-        oldValue: { status: "received" },
-        newValue: { status: "refunded", amount: record.refundAmount, providerRefundId: refundId },
-      });
-      if (record) await tx.insert(refunds).values({
-        paymentId: result.paymentDbId, returnId: record.id, razorpayRefundId: refundId,
-        amount: record.refundAmount, status: "pending", reason: record.reason, createdBy: admin.id,
-      }).onConflictDoNothing();
-      return record;
+      if (record) {
+        await tx.update(refunds).set({ razorpayRefundId: refundId, updatedAt: new Date() })
+          .where(eq(refunds.id, result.refundId));
+        await tx.insert(auditLogs).values({
+          actorUserId: admin.id, targetUserId: record.userId, action: "return_refund_requested",
+          oldValue: { status: "received" },
+          newValue: { status: "received", amount: record.refundAmount, providerRefundId: refundId },
+        });
+      }
+      if (record) return record;
+      const [alreadyFinalized] = await tx.select().from(returns).where(eq(returns.id, parsedId.data)).limit(1);
+      return alreadyFinalized?.status === "refunded" ? alreadyFinalized : null;
     });
-    if (!updated) return NextResponse.json({ error: `The refund was issued but the return record could not be finalized. Contact support with refund ${refundId}.` }, { status: 409 });
-    scheduleRefundEmail(updated.userId, updated.id);
-    return NextResponse.json({ return: updated });
+    if (!updated) return NextResponse.json({ error: `The refund was submitted but the return record could not be finalized. Contact support with refund ${refundId}.` }, { status: 409 });
+    return NextResponse.json({ return: updated, message: "Refund submitted. The return status will update when the provider confirms it." }, { status: 202 });
   } catch (error) {
     return errorResponse(error);
   }

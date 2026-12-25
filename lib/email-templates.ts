@@ -64,3 +64,22 @@ export function orderEmail(kind: "confirmation" | "shipped" | "delivered" | "ret
   );
   return { subject: `${titles[kind]} | ${getEnv().STORE_NAME}`, html, text };
 }
+
+export function couponAssignmentEmail(input: {
+  code: string;
+  kind: "influencer" | "personal";
+  startsAt: Date;
+  expiresAt: Date;
+}): EmailContent {
+  const validity = (value: Date) => new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Kolkata",
+  }).format(value);
+  const guidance = input.kind === "influencer"
+    ? "Share this code with your community. Your coupon activity will be available in your account after you sign in with this email."
+    : "This code is personal and can only be used by the account verified with this email.";
+  const message = `<p style="font-size:15px;line-height:1.7;color:#59645b">${escapeHtml(guidance)}</p><div style="margin:24px 0;padding:18px;border-radius:14px;background:#f5f4ed;text-align:center;font-size:28px;font-weight:bold;letter-spacing:4px;color:#52644f">${escapeHtml(input.code)}</div><p style="font-size:14px;line-height:1.7;color:#59645b">Valid from ${escapeHtml(validity(input.startsAt))} until ${escapeHtml(validity(input.expiresAt))} IST.</p>`;
+  const { html, text } = brandedEmail("A coupon was assigned to you", message, `${guidance}\n\nCode: ${input.code}\nValid from ${validity(input.startsAt)} until ${validity(input.expiresAt)} IST.`);
+  return { subject: `Your ${getEnv().STORE_NAME} coupon: ${input.code}`, html, text };
+}
