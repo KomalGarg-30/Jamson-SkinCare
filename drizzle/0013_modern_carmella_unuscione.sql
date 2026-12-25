@@ -1,0 +1,1 @@
+ALTER TABLE "consultation_refunds" ADD COLUMN "provider_payment_id" varchar(120);

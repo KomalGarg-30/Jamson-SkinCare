@@ -1,0 +1,1 @@
+ALTER TABLE "doctors" ADD COLUMN "booking_notification_emails" text[] DEFAULT '{}' NOT NULL;

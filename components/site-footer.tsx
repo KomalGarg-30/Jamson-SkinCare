@@ -5,7 +5,7 @@ import { settings } from "@/db/schema";
 import { db } from "@/lib/db";
 
 const shopLinks = [["Shop all", "/shop"], ["Skin Care", "/shop?category=skin-care"], ["Hair Care", "/shop?category=hair-care"], ["Body Care", "/shop?category=body-care"], ["Health Care", "/shop?category=health-care"]];
-const helpLinks = [["Contact", "/contact"], ["Shipping Policy", "/shipping-policy"], ["Returns & Refunds", "/returns-policy"], ["FAQ", "/faq"], ["Track order", "/orders"]];
+const helpLinks = [["Contact", "/contact"], ["Consult a Doctor", "/doctors"], ["My Consultations", "/consultations"], ["Shipping Policy", "/shipping-policy"], ["Returns & Refunds", "/returns-policy"], ["FAQ", "/faq"], ["Track order", "/orders"]];
 
 export async function SiteFooter() {
   const rows = await db.select().from(settings).where(inArray(settings.key, ["support_email", "support_phone", "business_address"]));

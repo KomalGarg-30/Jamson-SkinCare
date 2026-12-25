@@ -65,6 +65,7 @@ Decotrin/
    RAZORPAY_KEY_SECRET=
    NEXT_PUBLIC_RAZORPAY_KEY_ID=
    RAZORPAY_WEBHOOK_SECRET=
+   CONSULTATION_ENCRYPTION_KEY=<at-least-32-random-characters>
    RESEND_API_KEY=
    EMAIL_FROM=Decotrin <noreply@decotrin.com>
    EMAIL_REPLY_TO=support@yourdomain.com
@@ -146,6 +147,17 @@ After the first administrator exists, use **Admin → Users** to promote other r
 - Admins manage the request at **Admin → Returns**: Requested → Approved/Rejected → Picked Up → Received → Refunded. When marking items received, stock restoration is optional. Online refunds are issued through Razorpay after receipt; COD refunds must be completed manually and then marked refunded.
 - The `returns`, `return_items` and `audit_logs` tables are included in the Drizzle schema and migrations. They are intentionally seeded without fabricated customer, order or audit records.
 - `product_images` stores each ImageKit URL, ImageKit file ID, alt text and display order. Seed-only sample URLs use the visibly non-production `your_imagekit_id` placeholder and should be replaced with actual uploads before publishing sample products.
+
+## Doctor consultations
+
+The consultation booking flow is available at `/doctors`; signed-in patients can manage bookings at `/consultations`, doctors at `/doctor`, and administrators at `/admin/consultations`. Doctors must have a verified existing account assigned by an admin. Admins can add up to 10 booking-notification email recipients per doctor; recipients receive patient contact and appointment details, but not visit reasons or doctor notes. Consultation reasons, doctor notes and Google refresh tokens are encrypted using `CONSULTATION_ENCRYPTION_KEY`; generate a strong random key, keep it stable and backed up, and never expose it with a `NEXT_PUBLIC_` prefix. Losing the key makes these encrypted values unreadable.
+
+Generate and review the consultation migration with `npm run db:generate`, then apply through the existing migration workflow. Configure Razorpay webhooks for both `/api/webhooks/razorpay` and `/api/consultations/webhook` using the webhook secret. The consultation endpoint needs `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed`, and `refund.failed`. Vercel's `/api/cron/consultations` schedule uses `CRON_SECRET` to expire holds, reconcile payments, send reminders and retry calendar sync. Enable Google Calendar API for the existing Google OAuth client and add `/api/doctor/google-calendar/callback` as an allowed redirect URI. Doctors explicitly connect their own primary calendar; private events use generic labels and omit patient data. Meeting links are entered by doctors/admins; no video-provider integration is included.
+
+Before enabling consultations, review the workflow against India's Telemedicine Practice Guidelines and current applicable rules: verify each clinician's RMP registration/council details, consent and patient identification, emergency triage/referral, permitted prescribing, record retention, privacy notices and state/council obligations. The implementation is not legal or clinical certification. A disposable PostgreSQL database can be used for the gated concurrency test via `CONSULTATION_TEST_DATABASE_URL`; do not point it at production.
+
+- Consultations support free booking or Razorpay payment, temporary slot holds, cancellation/refund policy controls, reminders, calendar invites, doctor/customer/admin views, and audit history.
+- Patient reasons and doctor notes are encrypted at rest; do not put clinical information in meeting URLs or manually entered email content.
 
 ## Main capabilities
 

@@ -4,12 +4,13 @@ import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/db/schema";
+import { doctors } from "@/db/schema";
 import { getEnv } from "@/lib/env";
 
 const COOKIE_NAME = "jamson_session";
 const secret = () => new TextEncoder().encode(getEnv().JWT_SECRET);
 
-export type SessionUser = { id: string; email: string; name: string; role: "user" | "admin"; sessionVersion?: number };
+export type SessionUser = { id: string; email: string; name: string; role: "user" | "admin" | "doctor"; sessionVersion?: number };
 
 export async function createSession(user: SessionUser) {
   const token = await new SignJWT({ ...user, sessionVersion: user.sessionVersion ?? 0 }).setProtectedHeader({ alg: "HS256" }).setIssuedAt()
@@ -29,7 +30,7 @@ export async function getSession(): Promise<SessionUser | null> {
   try {
     const { payload } = await jwtVerify(token, secret());
     if (typeof payload.id !== "string" || typeof payload.email !== "string" ||
-        typeof payload.name !== "string" || (payload.role !== "user" && payload.role !== "admin") ||
+        typeof payload.name !== "string" || (payload.role !== "user" && payload.role !== "admin" && payload.role !== "doctor") ||
         typeof payload.sessionVersion !== "number") return null;
     return { id: payload.id, email: payload.email, name: payload.name, role: payload.role, sessionVersion: payload.sessionVersion };
   } catch {
@@ -53,6 +54,15 @@ export async function requireAdmin() {
   const user = await requireUser();
   if (user.role !== "admin") throw new Error("FORBIDDEN");
   return user;
+}
+
+export async function requireDoctor() {
+  const user = await requireUser();
+  if (user.role !== "doctor") throw new Error("FORBIDDEN");
+  const [doctor] = await db.select({ id: doctors.id })
+    .from(doctors).where(eq(doctors.userId, user.id)).limit(1);
+  if (!doctor) throw new Error("FORBIDDEN");
+  return { ...user, doctorId: doctor.id };
 }
 
 export async function requireAdminPage() {

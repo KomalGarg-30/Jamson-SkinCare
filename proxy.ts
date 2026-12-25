@@ -5,7 +5,8 @@ export async function proxy(request: NextRequest) {
   const isApiRequest = request.nextUrl.pathname.startsWith("/api/");
   const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
   if (isApiRequest && isMutation && request.nextUrl.pathname !== "/api/payments/webhook" &&
-      request.nextUrl.pathname !== "/api/webhooks/razorpay") {
+      request.nextUrl.pathname !== "/api/webhooks/razorpay" &&
+      request.nextUrl.pathname !== "/api/consultations/webhook") {
     const origin = request.headers.get("origin");
     let originMatches = false;
     try {

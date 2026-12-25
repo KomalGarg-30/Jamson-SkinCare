@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BarChart3, Boxes, ClipboardList, FolderTree, Image, MessageSquare, Settings, Users, TicketPercent, RotateCcw } from "lucide-react";
+import { BarChart3, Boxes, ClipboardList, FolderTree, Image, MessageSquare, Settings, Users, TicketPercent, RotateCcw, Stethoscope } from "lucide-react";
 import { requireAdminPage } from "@/lib/auth";
 
 const links = [
@@ -7,6 +7,7 @@ const links = [
   ["Categories", "/admin/categories", FolderTree], ["Orders", "/admin/orders", ClipboardList],
   ["Customers", "/admin/customers", Users], ["Users", "/admin/users", Users],
   ["Returns", "/admin/returns", RotateCcw], ["Payments", "/admin/payments", ClipboardList], ["Reviews", "/admin/reviews", MessageSquare],
+  ["Consultations", "/admin/consultations", Stethoscope],
   ["Coupons", "/admin/coupons", TicketPercent], ["Banners", "/admin/banners", Image],
   ["Settings", "/admin/settings", Settings],
 ] as const;

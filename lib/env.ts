@@ -4,6 +4,7 @@ const schema = z.object({
   DATABASE_URL: z.string().url("DATABASE_URL must be a valid Neon pooled connection URL."),
   DATABASE_URL_UNPOOLED: z.preprocess((value) => value === "" ? undefined : value, z.string().url("DATABASE_URL_UNPOOLED must be a valid Neon direct connection URL.").optional()),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters. Generate a secure random value."),
+  CONSULTATION_ENCRYPTION_KEY: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(32, "CONSULTATION_ENCRYPTION_KEY must be at least 32 characters.").optional()),
   CRON_SECRET: z.preprocess((value) => value === "" ? undefined : value, z.string().optional()),
   NEXT_PUBLIC_APP_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().url().optional()),
   VERCEL_URL: z.string().optional(),
@@ -59,6 +60,7 @@ function deploymentIssues(data: z.infer<typeof schema>) {
     if (!pooledHost.includes("-pooler")) missing.push("DATABASE_URL (must be the Neon pooled connection string containing -pooler)");
     if (!data.RESEND_API_KEY) missing.push("RESEND_API_KEY (create one in Resend)");
     if (!data.EMAIL_FROM) missing.push("EMAIL_FROM (use a verified Resend sender)");
+    if (!data.CONSULTATION_ENCRYPTION_KEY) missing.push("CONSULTATION_ENCRYPTION_KEY (generate a unique 32+ character server-only key)");
   }
   return missing;
 }

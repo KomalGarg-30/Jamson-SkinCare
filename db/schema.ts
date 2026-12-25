@@ -19,7 +19,7 @@ const timestamps = {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 };
 
-export const userRole = pgEnum("user_role", ["user", "admin"]);
+export const userRole = pgEnum("user_role", ["user", "admin", "doctor"]);
 export const emailOtpPurpose = pgEnum("email_otp_purpose", ["signup", "password_reset"]);
 export const orderStatus = pgEnum("order_status", ["pending", "pending_payment", "confirmed", "shipped", "delivered", "cancelled", "payment_review"]);
 export const paymentStatus = pgEnum("payment_status", ["created", "pending", "authorized", "captured", "paid", "collected", "failed", "expired", "refunded"]);
@@ -467,6 +467,144 @@ export const paymentAuditLogs = pgTable("payment_audit_logs", {
   ...timestamps,
 }, (table) => [
   index("payment_audit_logs_payment_idx").on(table.paymentId, table.createdAt),
+]);
+
+export const doctors = pgTable("doctors", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }).unique(),
+  slug: varchar("slug", { length: 180 }).notNull().unique(),
+  name: varchar("name", { length: 120 }).notNull(),
+  photoUrl: text("photo_url"),
+  qualification: varchar("qualification", { length: 240 }).notNull(),
+  specialisation: varchar("specialisation", { length: 160 }).notNull(),
+  bookingNotificationEmails: text("booking_notification_emails").array().default([]).notNull(),
+  registrationNumber: varchar("registration_number", { length: 120 }).notNull(),
+  registrationCouncil: varchar("registration_council", { length: 160 }).notNull(),
+  experienceYears: integer("experience_years").default(0).notNull(),
+  languages: text("languages").array().default([]).notNull(),
+  description: text("description").notNull(),
+  isFree: boolean("is_free").default(false).notNull(),
+  price: integer("price").default(0).notNull(),
+  durationMinutes: integer("duration_minutes").default(15).notNull(),
+  bufferMinutes: integer("buffer_minutes").default(0).notNull(),
+  minNoticeMinutes: integer("min_notice_minutes").default(60).notNull(),
+  advanceBookingDays: integer("advance_booking_days").default(30).notNull(),
+  isVisible: boolean("is_visible").default(true).notNull(),
+  position: integer("position").default(0).notNull(),
+  googleCalendarEmail: varchar("google_calendar_email", { length: 255 }),
+  googleCalendarRefreshToken: text("google_calendar_refresh_token"),
+  googleCalendarConnectedAt: timestamp("google_calendar_connected_at", { withTimezone: true }),
+  ...timestamps,
+}, (table) => [
+  index("doctors_visible_position_idx").on(table.isVisible, table.position),
+  check("doctors_experience_nonnegative", sql`${table.experienceYears} >= 0`),
+  check("doctors_price_nonnegative", sql`${table.price} >= 0`),
+  check("doctors_duration_range", sql`${table.durationMinutes} BETWEEN 5 AND 180`),
+  check("doctors_buffer_range", sql`${table.bufferMinutes} BETWEEN 0 AND 120`),
+  check("doctors_notice_nonnegative", sql`${table.minNoticeMinutes} >= 0`),
+  check("doctors_advance_positive", sql`${table.advanceBookingDays} BETWEEN 1 AND 365`),
+]);
+
+export const doctorWeeklyAvailability = pgTable("doctor_weekly_availability", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  doctorId: uuid("doctor_id").notNull().references(() => doctors.id, { onDelete: "cascade" }),
+  weekday: integer("weekday").notNull(),
+  startsAt: varchar("starts_at", { length: 5 }).notNull(),
+  endsAt: varchar("ends_at", { length: 5 }).notNull(),
+  breakStartsAt: varchar("break_starts_at", { length: 5 }),
+  breakEndsAt: varchar("break_ends_at", { length: 5 }),
+  ...timestamps,
+}, (table) => [
+  index("doctor_weekly_availability_doctor_day_idx").on(table.doctorId, table.weekday),
+  uniqueIndex("doctor_weekly_availability_start_idx").on(table.doctorId, table.weekday, table.startsAt),
+  check("doctor_weekly_availability_weekday_range", sql`${table.weekday} BETWEEN 0 AND 6`),
+]);
+
+export const doctorTimeOff = pgTable("doctor_time_off", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  doctorId: uuid("doctor_id").notNull().references(() => doctors.id, { onDelete: "cascade" }),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  ...timestamps,
+}, (table) => [
+  index("doctor_time_off_doctor_range_idx").on(table.doctorId, table.startsAt, table.endsAt),
+  check("doctor_time_off_positive_range", sql`${table.endsAt} > ${table.startsAt}`),
+]);
+
+export const consultationBookings = pgTable("consultation_bookings", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  doctorId: uuid("doctor_id").notNull().references(() => doctors.id, { onDelete: "restrict" }),
+  patientId: uuid("patient_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  patientName: varchar("patient_name", { length: 120 }).notNull(),
+  patientEmail: varchar("patient_email", { length: 255 }).notNull(),
+  patientPhone: varchar("patient_phone", { length: 30 }).notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  price: integer("price").notNull(),
+  status: varchar("status", { length: 24 }).default("confirmed").notNull(),
+  paymentStatus: varchar("payment_status", { length: 24 }).default("not_required").notNull(),
+  holdExpiresAt: timestamp("hold_expires_at", { withTimezone: true }),
+  patientReason: text("patient_reason").notNull(),
+  doctorNotes: text("doctor_notes"),
+  meetingUrl: text("meeting_url"),
+  consentAt: timestamp("consent_at", { withTimezone: true }).notNull(),
+  canceledAt: timestamp("canceled_at", { withTimezone: true }),
+  reminder24SentAt: timestamp("reminder_24_sent_at", { withTimezone: true }),
+  reminder1SentAt: timestamp("reminder_1_sent_at", { withTimezone: true }),
+  googleCalendarEventId: varchar("google_calendar_event_id", { length: 255 }),
+  calendarSyncPending: boolean("calendar_sync_pending").default(false).notNull(),
+  calendarSyncStartedAt: timestamp("calendar_sync_started_at", { withTimezone: true }),
+  ...timestamps,
+}, (table) => [
+  index("consultation_bookings_patient_start_idx").on(table.patientId, table.startsAt),
+  index("consultation_bookings_doctor_start_idx").on(table.doctorId, table.startsAt),
+  index("consultation_bookings_status_hold_idx").on(table.status, table.holdExpiresAt),
+  check("consultation_bookings_positive_range", sql`${table.endsAt} > ${table.startsAt}`),
+  check("consultation_bookings_price_nonnegative", sql`${table.price} >= 0`),
+]);
+
+export const consultationPayments = pgTable("consultation_payments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  bookingId: uuid("booking_id").notNull().references(() => consultationBookings.id, { onDelete: "restrict" }).unique(),
+  providerOrderId: varchar("provider_order_id", { length: 120 }).unique(),
+  providerPaymentId: varchar("provider_payment_id", { length: 120 }).unique(),
+  amount: integer("amount").notNull(),
+  status: varchar("status", { length: 24 }).default("created").notNull(),
+  refundedAmount: integer("refunded_amount").default(0).notNull(),
+  ...timestamps,
+}, (table) => [
+  index("consultation_payments_status_created_idx").on(table.status, table.createdAt),
+  check("consultation_payments_amount_positive", sql`${table.amount} > 0`),
+  check("consultation_payments_refund_range", sql`${table.refundedAmount} BETWEEN 0 AND ${table.amount}`),
+]);
+
+export const consultationRefunds = pgTable("consultation_refunds", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  paymentId: uuid("payment_id").notNull().references(() => consultationPayments.id, { onDelete: "restrict" }),
+  bookingId: uuid("booking_id").notNull().references(() => consultationBookings.id, { onDelete: "restrict" }),
+  providerRefundId: varchar("provider_refund_id", { length: 120 }).unique(),
+  providerPaymentId: varchar("provider_payment_id", { length: 120 }),
+  amount: integer("amount").notNull(),
+  status: varchar("status", { length: 24 }).default("pending").notNull(),
+  reason: varchar("reason", { length: 500 }).notNull(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  ...timestamps,
+}, (table) => [
+  index("consultation_refunds_payment_idx").on(table.paymentId),
+  index("consultation_refunds_booking_idx").on(table.bookingId),
+  check("consultation_refunds_amount_positive", sql`${table.amount} > 0`),
+]);
+
+export const consultationAuditLogs = pgTable("consultation_audit_logs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  bookingId: uuid("booking_id").references(() => consultationBookings.id, { onDelete: "set null" }),
+  actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  action: varchar("action", { length: 80 }).notNull(),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("consultation_audit_booking_created_idx").on(table.bookingId, table.createdAt),
+  index("consultation_audit_actor_created_idx").on(table.actorUserId, table.createdAt),
 ]);
 
 export const newsletterSubscribers = pgTable("newsletter_subscribers", {

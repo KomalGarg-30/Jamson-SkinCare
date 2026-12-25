@@ -77,14 +77,15 @@ Email is required for verified signup and password recovery:
 4. Choose `EMAIL_FROM` on that domain, for example `Decotrin <noreply@decotrin.com>`. For testing only, `onboarding@resend.dev` is limited to sending to the email address of your own Resend account. Set `EMAIL_REPLY_TO` to your support inbox.
 5. Add the values in Vercel as described in the next section. `RESEND_API_KEY` is a server-only secret; never use a `NEXT_PUBLIC_` prefix.
 
-## 6. Set up Google sign-in
+## 6. Set up Google sign-in and doctor calendar sync
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and configure the OAuth consent screen.
 2. Create an OAuth client under **APIs & Services → Credentials → Create credentials → OAuth client ID**, choosing **Web application**.
-3. Add `http://localhost:3000/api/auth/google/callback` and `https://decotrin.com/api/auth/google/callback` as authorized redirect URIs.
-4. Add the generated credentials to Vercel as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Keep both server-only.
+3. Add both `http://localhost:3000/api/auth/google/callback` and `https://decotrin.com/api/auth/google/callback`, plus `http://localhost:3000/api/doctor/google-calendar/callback` and `https://decotrin.com/api/doctor/google-calendar/callback`, as authorized redirect URIs. Replace the production host with your actual domain.
+4. Enable the Google Calendar API. Add the Calendar events scope used by doctor-authorized one-way event sync to the OAuth consent configuration. Google may require consent-screen verification before general external use; while in testing, add the clinician accounts as test users.
+5. Add the generated credentials to Vercel as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Keep both server-only.
 
-The Google button appears on sign-in and signup. Google-verified accounts are linked by email and use the normal Decotrin session.
+The Google button appears on sign-in and signup. Google-verified accounts are linked by email and use the normal Decotrin session. Calendar sync is a separate consent action in each doctor's workspace. It writes private events with generic titles and no patient or clinical details; disconnecting revokes access and removes Decotrin's events from that calendar.
 
 ## 7. Configure environment variables
 
@@ -118,8 +119,8 @@ Add these in **Project Settings → Environment Variables**. Use test Razorpay c
 | `RESEND_API_KEY` | Resend dashboard → API Keys; server-only | Required for auth email |
 | `EMAIL_FROM` | Sender on a verified Resend domain, e.g. `Decotrin <noreply@decotrin.com>` | Required for auth email |
 | `EMAIL_REPLY_TO` | Customer-support email address | Optional |
-| `GOOGLE_CLIENT_ID` | Google Cloud OAuth web application client ID | Optional Google sign-in |
-| `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth web application client secret; server-only | Optional Google sign-in |
+| `GOOGLE_CLIENT_ID` | Google Cloud OAuth web application client ID; add both sign-in and doctor calendar callback URLs | Google sign-in/calendar |
+| `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth web application client secret; server-only | Google sign-in/calendar |
 | `OTP_LENGTH` | OTP digits; defaults to `6` | No |
 | `OTP_EXPIRY_MINUTES` | OTP validity; defaults to `1` minute | No |
 | `OTP_RESEND_COOLDOWN_SECONDS` | Server-enforced resend cooldown; defaults to `60` | No |
@@ -129,6 +130,7 @@ Add these in **Project Settings → Environment Variables**. Use test Razorpay c
 | `UPSTASH_REDIS_REST_URL` | Upstash Redis REST API URL; enables shared distributed rate limits | Recommended |
 | `UPSTASH_REDIS_REST_TOKEN` | Matching Upstash Redis REST token | Recommended |
 | `AUDIT_LOG_RETENTION_DAYS` | Optional retention in days; unset preserves audit history indefinitely | No |
+| `CONSULTATION_ENCRYPTION_KEY` | Strong random server-only key used to encrypt patient visit reasons, doctor notes and Google refresh tokens; back it up and keep it stable | Required for consultations |
 | `VERCEL_URL` | Supplied automatically by Vercel; fallback when constructing absolute URLs | No |
 
 `DATABASE_URL` and `JWT_SECRET` are required for the store; email actions also require `RESEND_API_KEY` and `EMAIL_FROM`. Vercel provides `VERCEL_URL` for absolute links, though `NEXT_PUBLIC_APP_URL` should be set for a custom domain. The scheduled cleanup endpoint remains disabled until `CRON_SECRET` is set. `DATABASE_URL_UNPOOLED` is needed only for database migrations. Set variables for Production, Preview, and Development as appropriate, and never prefix private credentials with `NEXT_PUBLIC_`. Supplied values are validated without printing secret values.
@@ -140,6 +142,12 @@ Skip this step until enabling Razorpay payments. After deploying and adding Razo
 - Webhook URL: `https://<your-domain>/api/webhooks/razorpay`
 - Events: `payment.captured`, `payment.failed`, and `refund.processed`
 - Secret: a generated webhook secret; set the same value as `RAZORPAY_WEBHOOK_SECRET` in Vercel and redeploy.
+
+For doctor consultations, also register `https://<your-domain>/api/consultations/webhook` with the same webhook secret and these events: `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed`, and `refund.failed`. This separate endpoint verifies consultation-specific holds and refunds without changing the existing store coupon/order payment flow. The `/api/cron/consultations` job uses `CRON_SECRET` to expire holds, reconcile late payments, and send reminders. The app sends meeting links entered by a doctor/admin; it does not provision video meetings.
+
+Generate `CONSULTATION_ENCRYPTION_KEY` with a secure random generator (at least 32 characters). It must remain stable across deployments and be backed up securely; replacing or losing it prevents decrypting stored consultation reasons, doctor notes and linked Google refresh tokens. Keep it server-only.
+
+Before enabling this feature, have qualified Indian clinical/legal reviewers check it against the current Telemedicine Practice Guidelines and other applicable requirements, including RMP registration and council verification, consent and patient identity, emergency triage/referral, prescribing restrictions, records retention, privacy disclosures, and state/council rules. This software does not certify legal or clinical compliance.
 
 The webhook validates the raw request body signature and uses Razorpay's event ID to ignore duplicates. ImageKit uses the configured endpoint and API keys; if ImageKit restrictions are enabled, allow your production domain.
 

@@ -7,9 +7,10 @@ export type EmailMessage = {
   subject: string;
   html: string;
   text: string;
+  attachments?: { filename?: string; content?: string | Buffer | Uint8Array; content_type?: string }[];
 };
 
-export async function sendEmail({ to, subject, html, text }: EmailMessage) {
+export async function sendEmail({ to, subject, html, text, attachments }: EmailMessage) {
   try {
     const env = getEmailConfig();
     const resend = new Resend(env.RESEND_API_KEY);
@@ -19,6 +20,7 @@ export async function sendEmail({ to, subject, html, text }: EmailMessage) {
       subject,
       html,
       text,
+      ...(attachments ? { attachments } : {}),
       ...(env.EMAIL_REPLY_TO ? { replyTo: env.EMAIL_REPLY_TO } : {}),
     });
     if (error) {

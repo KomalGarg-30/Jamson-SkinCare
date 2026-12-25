@@ -1,0 +1,1 @@
+ALTER TABLE "consultation_bookings" ADD COLUMN "calendar_sync_started_at" timestamp with time zone;
