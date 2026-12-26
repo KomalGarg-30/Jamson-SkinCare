@@ -36,7 +36,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         .from(wishlistItems).innerJoin(products, eq(wishlistItems.productId, products.id)).where(eq(wishlistItems.userId, id)),
       db.select({
         id: reviews.id, rating: reviews.rating, title: reviews.title, body: reviews.body,
-        isApproved: reviews.isApproved, createdAt: reviews.createdAt, productId: reviews.productId,
+        createdAt: reviews.createdAt, productId: reviews.productId,
         productName: products.name,
       }).from(reviews).innerJoin(products, eq(reviews.productId, products.id))
         .where(eq(reviews.userId, id)).orderBy(desc(reviews.createdAt)),

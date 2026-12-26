@@ -24,11 +24,11 @@ export function SiteHeader() {
   async function logout() { await fetch("/api/auth/logout", { method: "POST" }); setUser(null); toast("You have signed out."); router.push("/"); }
   function submitSearch(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); if (query.trim()) router.push(`/shop?q=${encodeURIComponent(query.trim())}`); setSearchOpen(false); setMenuOpen(false); }
   const accountHref = user ? "/account" : `/login?next=${encodeURIComponent(pathname || "/")}`;
-  return <header className="sticky top-0 z-40 border-b border-ink/10 bg-cream/95 backdrop-blur">
+  return <header className="site-header sticky top-0 z-40 border-b border-ink/10 bg-cream/95 backdrop-blur">
     <div className="container-page flex min-h-16 items-center justify-between gap-4 py-3">
       <button className="flex min-h-11 min-w-11 items-center justify-center lg:hidden" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X /> : <Menu />}</button>
-      <Link href="/" className="font-serif text-2xl tracking-tight text-ink">decotrin<span className="text-sage">.</span></Link>
-      <nav aria-label="Main navigation" className="hidden items-center gap-6 text-sm text-ink/75 lg:flex">{nav.map(([label, href]) => <Link key={href} href={href} className="hover:text-sage-dark">{label}</Link>)}</nav>
+      <Link href="/" className="font-serif text-[1.7rem] tracking-tight text-ink">decotrin<span className="text-sage">.</span></Link>
+      <nav aria-label="Main navigation" className="hidden items-center gap-5 text-[0.82rem] font-medium text-ink/75 xl:flex">{nav.map(([label, href]) => <Link key={href} href={href} className="whitespace-nowrap hover:text-sage-dark">{label}</Link>)}</nav>
       <div className="flex items-center gap-1">
         <button aria-label="Search products" onClick={() => setSearchOpen(!searchOpen)} className="flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-sand"><Search size={19} /></button>
         <Link aria-label="Wishlist" href={user ? "/wishlist" : `/login?next=${encodeURIComponent("/wishlist")}`} className="flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-sand"><Heart size={19} /></Link>

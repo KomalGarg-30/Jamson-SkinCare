@@ -53,7 +53,7 @@ export function ProductCard({ product, initialWishlisted = false, onWishlistChan
           className="absolute inset-0 h-full w-full object-cover opacity-0 transition duration-500 group-hover:opacity-100" />}
       </Link>
       <button onClick={toggleWishlist} disabled={wishlistBusy} aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`} aria-pressed={wishlisted} className={`absolute right-3 top-3 min-h-11 min-w-11 rounded-full bg-white/95 p-2.5 transition hover:text-rose disabled:opacity-60 ${wishlisted ? "text-ink" : "text-ink/65"}`}><Heart size={17} className={wishlisted ? "fill-current" : ""} /></button>
-      <button onClick={addToCart} disabled={outOfStock} className="absolute bottom-3 left-3 right-3 flex min-h-11 translate-y-2 items-center justify-center gap-2 rounded-full bg-white/95 py-3 text-sm font-medium opacity-0 transition group-hover:translate-y-0 group-hover:opacity-100 disabled:translate-y-0 disabled:opacity-70 sm:group-hover:opacity-100">
+      <button onClick={addToCart} disabled={outOfStock} className="product-card-quick-add absolute bottom-3 left-3 right-3 flex min-h-11 items-center justify-center gap-2 rounded-full bg-white/95 py-3 text-sm font-semibold shadow-sm disabled:opacity-70">
         <ShoppingBag size={16} /> {outOfStock ? "Out of stock" : "Add to bag"}
       </button>
       {!outOfStock && typeof product.stock === "number" && product.stock > 0 && product.stock <= 5 && <span className="absolute bottom-16 left-3 rounded-full bg-ink/80 px-2.5 py-1 text-[11px] text-white">Only few left</span>}

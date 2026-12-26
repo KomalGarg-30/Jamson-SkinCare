@@ -13,8 +13,8 @@ export async function SiteFooter() {
   const email = values.support_email || "support@decotrin.com";
   const phone = values.support_phone || "WhatsApp support available";
   const address = values.business_address || "India";
-  return <footer className="mt-20 border-t border-ink/10 bg-sand">
-    <div className="container-page grid gap-10 py-14 md:grid-cols-4">
+  return <footer className="mt-20 border-t border-ink/10 bg-[#f0ece2]">
+    <div className="container-page grid gap-10 py-12 sm:py-16 md:grid-cols-4">
       <div><Link href="/" className="font-serif text-3xl">decotrin<span className="text-sage">.</span></Link><p className="mt-4 max-w-xs text-sm leading-6 text-ink/65">Thoughtful essentials for the little rituals that make you feel good.</p><div className="mt-5 flex gap-2"><a className="flex h-11 w-11 items-center justify-center rounded-full bg-white" href={`mailto:${email}`} aria-label="Email us"><Mail size={17} /></a><a className="flex h-11 w-11 items-center justify-center rounded-full bg-white" href="#" aria-label="Instagram"><Instagram size={17} /></a><a className="flex h-11 w-11 items-center justify-center rounded-full bg-white" href="#" aria-label="WhatsApp"><MessageCircle size={17} /></a></div></div>
       <FooterColumn title="Shop" links={shopLinks} /><FooterColumn title="Help" links={helpLinks} />
       <div><h2 className="font-medium">Contact</h2><p className="mt-4 text-sm leading-7 text-ink/65">{email}<br />{phone}<br />{address}</p><div className="mt-6 flex flex-wrap gap-2 text-xs text-ink/55"><span className="rounded border border-ink/15 px-2 py-1">UPI</span><span className="rounded border border-ink/15 px-2 py-1">Cards</span><span className="rounded border border-ink/15 px-2 py-1">Netbanking</span><span className="rounded border border-ink/15 px-2 py-1">COD</span></div></div>

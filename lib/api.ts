@@ -49,6 +49,12 @@ export function errorResponse(error: unknown) {
     if (databaseError.constraint === "products_slug_unique") {
       return NextResponse.json({ error: "That product slug is already in use. Choose a unique slug." }, { status: 409 });
     }
+    if (databaseError.constraint === "reviews_purchase_idx") {
+      return NextResponse.json({ error: "You have already submitted a review for that purchase." }, { status: 409 });
+    }
+    if (databaseError.constraint === "reviews_unverified_idx") {
+      return NextResponse.json({ error: "You have already submitted a review for this product." }, { status: 409 });
+    }
     return NextResponse.json({ error: "A record with these details already exists. Check unique fields and try again." }, { status: 409 });
   }
   if (databaseError?.code === "23503") {

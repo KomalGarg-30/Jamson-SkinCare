@@ -11,6 +11,7 @@ if (imageKitEndpoint) {
 }
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["127.0.0.1"],
   poweredByHeader: false,
   env: { NEXT_PUBLIC_CURRENCY: process.env.CURRENCY || "INR" },
   images: {

@@ -30,7 +30,7 @@ type AccountData = {
   addresses: { id: string; name: string; phone: string; line1: string; line2: string | null; city: string; state: string; pincode: string; country: string; isDefault: boolean }[];
   cart: { productId: string; name: string; slug: string; quantity: number; price: number; stock: number }[];
   wishlist: { productId: string; name: string; slug: string; price: number; image: string | null }[];
-  reviews: { id: string; productId: string; orderId: string; productName: string; rating: number; title: string | null; body: string; isApproved: boolean; createdAt: string }[];
+  reviews: { id: string; productId: string; orderId: string | null; productName: string; rating: number; title: string | null; body: string; createdAt: string }[];
   returns: { id: string; orderId: string; reason: string; comment: string | null; photos: string[]; status: string; refundAmount: number; providerRefundId: string | null; refundedAt: string | null; adminNotes: string | null; createdAt: string }[];
   returnItems: { returnId: string; productName: string; quantity: number; unitPrice: number }[];
   payments: { id: string; orderId: string; provider: string; providerPaymentId: string | null; amount: number; status: string; createdAt: string }[];
@@ -169,7 +169,7 @@ export function AccountDashboard() {
     <p className="text-xs font-semibold uppercase tracking-[.2em] text-sage-dark">Your account</p>
     <h1 className="mt-2 font-serif text-4xl">Welcome, {data.user.name}</h1>
     <div className="mt-7 grid gap-6 lg:grid-cols-[220px_1fr]">
-      <nav aria-label="Account sections" className="grid h-fit grid-cols-2 gap-1 rounded-2xl bg-white p-3 sm:grid-cols-4 lg:sticky lg:top-24 lg:grid-cols-1">
+      <nav aria-label="Account sections" className="account-nav grid h-fit grid-cols-2 gap-1 rounded-2xl bg-white p-3 sm:grid-cols-4 lg:sticky lg:top-24 lg:grid-cols-1">
         {sections.map((item) => <button key={item} role="tab" aria-selected={section === item} onClick={() => setSection(item)}
           className={`rounded-xl px-3 py-2.5 text-left text-sm ${section === item ? "bg-sage text-white" : "text-ink/65 hover:bg-sand"}`}>{item}</button>)}
       </nav>
@@ -260,7 +260,7 @@ export function AccountDashboard() {
         {section === "My Reviews" && <div><h2 className="font-serif text-2xl">My reviews</h2><div className="mt-4 grid gap-3">
           {data.reviews.map((review) => <article key={review.id} className="rounded-2xl bg-white p-5">
             <div className="flex justify-between gap-3"><div><Link href={`/products/${review.productId}`} className="font-medium underline">{review.productName}</Link><p className="mt-1 text-sm">{review.rating}/5 · {review.title || "Review"}</p></div><button disabled={busy} onClick={() => void removeReview(review.id)} className="text-sm text-rose-800 underline">Delete</button></div>
-            <p className="mt-2 text-sm text-ink/65">{review.body}</p><p className="mt-2 text-xs text-ink/50">{review.isApproved ? "Published" : "Awaiting approval"} · {new Date(review.createdAt).toLocaleDateString()}</p>
+            <p className="mt-2 text-sm text-ink/65">{review.body}</p><p className="mt-2 text-xs text-ink/50">Posted · {new Date(review.createdAt).toLocaleDateString()}</p>
           </article>)}
           {!data.reviews.length && <Empty>No reviews yet.</Empty>}
         </div></div>}

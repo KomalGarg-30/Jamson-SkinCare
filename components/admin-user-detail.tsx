@@ -17,7 +17,7 @@ type Data = {
   payments: { id: string; orderId: string; provider: string; providerPaymentId: string | null; amount: number; status: string; createdAt: string }[];
   cart: { productId: string; name: string; quantity: number; price: number }[];
   wishlist: { productId: string; name: string; price: number; slug: string }[];
-  reviews: { id: string; productId: string; productName: string; rating: number; title: string | null; body: string; isApproved: boolean; createdAt: string }[];
+  reviews: { id: string; productId: string; productName: string; rating: number; title: string | null; body: string; createdAt: string }[];
   activity: { id: string; actorUserId: string | null; actorName: string | null; actorEmail: string | null; action: string; oldValue: unknown; newValue: unknown; createdAt: string }[];
   stats: { lifetimeValue: number; averageOrderValue: number; returnCount: number; returnRate: number };
   returnItems: { returnId: string; orderItemId: string; quantity: number }[];
@@ -155,7 +155,7 @@ export function AdminUserDetail() {
       <article className="rounded-2xl bg-white p-5"><h2 className="font-serif text-2xl">Wishlist</h2>{data.wishlist.length ? data.wishlist.map((item) => <p key={item.productId} className="border-b border-ink/5 py-3 text-sm">{item.name} · {formatPrice(item.price)}</p>) : <p className="mt-3 text-sm text-ink/55">Wishlist is empty.</p>}</article>
     </div>}
     {tab === "Reviews" && <div className="mt-5 grid gap-3">{data.reviews.length ? data.reviews.map((review) => <article key={review.id} className="flex flex-wrap justify-between gap-4 rounded-2xl bg-white p-5">
-      <div><p className="font-semibold">{review.productName} · {review.rating}/5 {review.isApproved ? "" : "· Pending approval"}</p><p className="mt-1 text-sm">{review.title}</p><p className="mt-1 text-sm text-ink/65">{review.body}</p></div>
+      <div><p className="font-semibold">{review.productName} · {review.rating}/5</p><p className="mt-1 text-sm">{review.title}</p><p className="mt-1 text-sm text-ink/65">{review.body}</p></div>
       <button onClick={async () => {
         if (!window.confirm("Delete this review?")) return;
         const response = await fetch(`/api/admin/reviews?id=${review.id}`, { method: "DELETE" });

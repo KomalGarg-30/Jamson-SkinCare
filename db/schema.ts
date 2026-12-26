@@ -262,14 +262,15 @@ export const reviews = pgTable("reviews", {
   id: uuid("id").defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  orderId: uuid("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+  orderId: uuid("order_id").references(() => orders.id, { onDelete: "cascade" }),
   rating: integer("rating").notNull(),
   title: varchar("title", { length: 160 }),
   body: text("body").notNull(),
-  isApproved: boolean("is_approved").default(false).notNull(),
+  isApproved: boolean("is_approved").default(true).notNull(),
   ...timestamps,
 }, (table) => [
   uniqueIndex("reviews_purchase_idx").on(table.productId, table.userId, table.orderId),
+  uniqueIndex("reviews_unverified_idx").on(table.productId, table.userId).where(sql`${table.orderId} IS NULL`),
   check("reviews_rating_range", sql`${table.rating} BETWEEN 1 AND 5`),
 ]);
 

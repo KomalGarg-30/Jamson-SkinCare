@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { categories, productImages, products, reviews, users } from "@/db/schema";
 import { db } from "@/lib/db";
@@ -26,9 +26,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
         position: productImages.position, isMain: productImages.isMain,
       }).from(productImages).where(eq(productImages.productId, product.products.id))
         .orderBy(desc(productImages.isMain), asc(productImages.position), asc(productImages.createdAt), asc(productImages.id)),
-      db.select({ id: reviews.id, rating: reviews.rating, title: reviews.title, body: reviews.body, createdAt: reviews.createdAt, customer: users.name })
+      db.select({
+        id: reviews.id, rating: reviews.rating, title: reviews.title, body: reviews.body,
+        createdAt: reviews.createdAt, customer: users.name, isVerified: sql<boolean>`${reviews.orderId} IS NOT NULL`,
+      })
         .from(reviews).innerJoin(users, eq(reviews.userId, users.id))
-        .where(and(eq(reviews.productId, product.products.id), eq(reviews.isApproved, true))),
+        .where(eq(reviews.productId, product.products.id)),
     ]);
     return NextResponse.json({ ...product, images, reviews: productReviews });
   } catch (error) {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { CalendarDays, Clock3 } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 import { useToast } from "@/components/toast-provider";
 import { MonthCalendar, type ConsultationCalendarEntry } from "@/components/month-calendar";
@@ -124,18 +125,27 @@ export function DoctorConsultations() {
     title: booking.patientName, detail: "Patient consultation",
     status: booking.status,
   }));
-  return <section className="container-page py-12 md:py-16">
+  return <div className="container-page grid items-start gap-6 py-6 sm:py-8 lg:grid-cols-[220px_minmax(0,1fr)]">
+    <aside className="self-start rounded-2xl border border-ink/5 bg-white p-3 shadow-sm lg:sticky lg:top-24">
+      <p className="px-3 pb-3 pt-2 font-serif text-xl">Doctor workspace</p>
+      <nav aria-label="Doctor workspace" className="grid grid-cols-3 gap-1 lg:grid-cols-1">
+        <a className="admin-nav-link" href="#appointments"><CalendarDays size={17} />Appointments</a>
+        <a className="admin-nav-link" href="#time-off"><Clock3 size={17} />Time off</a>
+        <a className="admin-nav-link" href="#calendar-sync"><CalendarDays size={17} />Calendar sync</a>
+      </nav>
+    </aside>
+    <section className="min-w-0 py-3 sm:py-5">
     <p className="eyebrow">Private clinician workspace</p><h1 className="mt-3 font-serif text-4xl">Your consultations</h1>
     <p className="mt-3 text-sm text-ink/60">Patient details and visit notes are visible only to you and authorised administrators.</p>
     {error && <p role="alert" className="mt-5 rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
-    <section className="mt-8 rounded-2xl bg-white p-5 sm:p-7">
+    <section id="calendar-sync" className="mt-8 rounded-2xl bg-white p-5 sm:p-7">
       <p className="eyebrow">Calendar sync</p><h2 className="mt-2 font-serif text-2xl">Google Calendar</h2>
       <p className="mt-2 text-sm leading-6 text-ink/60">Private events sync one-way to your primary calendar. Events contain appointment time and a generic title only—never patient names or visit details.</p>
       {calendar.connected
         ? <div className="mt-4 flex flex-wrap items-center gap-3"><p className="text-sm">Connected as <strong>{calendar.email}</strong></p><button type="button" className="button-secondary" disabled={calendarBusy} onClick={() => void disconnectCalendar()}>{calendarBusy ? "Disconnecting…" : "Disconnect calendar"}</button></div>
         : <a className="button-primary mt-4 inline-block" href="/api/doctor/google-calendar/connect">Connect Google Calendar</a>}
     </section>
-    <section className="mt-8 rounded-2xl bg-white p-5 sm:p-7"><h2 className="font-serif text-2xl">Block time off</h2>
+    <section id="time-off" className="mt-8 rounded-2xl bg-white p-5 sm:p-7"><h2 className="font-serif text-2xl">Block time off</h2>
       <form className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={addTimeOff}>
         <label className="grid gap-1 text-sm">From (IST)<input className="field" type="datetime-local" value={from} min={`${istDate(new Date())}T00:00`} required onChange={(event) => setFrom(event.target.value)} /></label>
         <label className="grid gap-1 text-sm">Until (IST)<input className="field" type="datetime-local" value={to} min={from || `${istDate(new Date())}T00:00`} required onChange={(event) => setTo(event.target.value)} /></label>
@@ -143,7 +153,7 @@ export function DoctorConsultations() {
       </form>
       {timeOff.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{timeOff.map((item) => <span key={item.id} className="flex items-center gap-2 rounded-full bg-sand px-3 py-2 text-xs">{istDateTime(item.startsAt)}–{istDateTime(item.endsAt)} <button aria-label="Remove time off" onClick={() => removeTimeOff(item.id)} className="font-bold">×</button></span>)}</div>}
     </section>
-    <div className="mt-8 flex gap-2" role="group" aria-label="Consultation display">
+    <div id="appointments" className="mt-8 flex gap-2" role="group" aria-label="Consultation display">
       <button type="button" className={view === "calendar" ? "button-primary" : "button-secondary"} onClick={() => setView("calendar")}>Calendar</button>
       <button type="button" className={view === "list" ? "button-primary" : "button-secondary"} onClick={() => setView("list")}>List</button>
     </div>
@@ -164,5 +174,6 @@ export function DoctorConsultations() {
       </div>
     </article>)}</div>}
     {view === "list" && !bookings.length && <div className="mt-8 rounded-2xl bg-white p-10 text-center text-sm text-ink/60">You don’t have any consultations yet.</div>}
-  </section>;
+    </section>
+  </div>;
 }

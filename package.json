@@ -18,7 +18,7 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:prod": "tsx scripts/seed-prod.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/coupon-policy.test.ts tests/coupon-concurrency.integration.test.ts tests/consultation-policy.test.ts tests/consultation-concurrency.integration.test.ts"
+    "test": "tsx --test tests/coupon-policy.test.ts tests/coupon-concurrency.integration.test.ts tests/consultation-policy.test.ts tests/consultation-concurrency.integration.test.ts tests/review-submission.test.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

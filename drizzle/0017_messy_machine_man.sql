@@ -1,0 +1,2 @@
+ALTER TABLE "reviews" ALTER COLUMN "order_id" DROP NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "reviews_unverified_idx" ON "reviews" USING btree ("product_id","user_id") WHERE "reviews"."order_id" IS NULL;
